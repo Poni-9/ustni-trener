@@ -13,10 +13,11 @@ Samostojna spletna aplikacija (PWA) za ustno učenje predmetov MAT (Matematika) 
   `excerptImageUrl`, `question`, `criteria`, `kind`).
 - **Ponavljanje**: isti razmik ponavljanja (spaced repetition) kot prej — 0/1/3/7/16/35 dni,
   glede na oceno in uporabo namiga.
-- **Shranjevanje napredka**: vse (kartice, poskusi, ocene, urnik ponovitev) se shranjuje
-  v `localStorage` tega brskalnika — brez oblaka, brez prijave. V Več → Uvoz je gumb za
-  **izvoz/uvoz varnostne kopije** (`.json`), ker localStorage ni sinhroniziran med napravami
-  in se lahko izgubi ob brisanju podatkov brskalnika.
+- **Shranjevanje napredka (od 29. 11. 2026)**: vse (vprašanja, poskusi, ocene, urnik ponovitev, dnevni izbor) je na
+  zasebnem strežniku (Cloudflare Workers + D1, del StudyLocka). Prijava z geslom StudyLock. Brez povezave se odgovori
+  shranijo na napravi in pošljejo, ko je povezava spet na voljo. Telefon, tablica, računalnik in ChatGPT vidijo iste podatke.
+- **Dnevni izbor**: začetni zaslon pokaže samo vprašanja, ki jih je za danes določil ChatGPT (MCP `set_daily_plan`,
+  sicer samodejno iz objavljenega `daily-cards.json`). Vsa vprašanja: Več → Vsa vprašanja.
 - **Narekovanje**: prek vgrajenega prepoznavanja govora v brskalniku (Web Speech API,
   najbolje deluje v Chrome). Brez Claude računa, a potrebuje dovoljenje za mikrofon in
   (pri Chrome) povezavo z internetom.
@@ -28,8 +29,8 @@ Samostojna spletna aplikacija (PWA) za ustno učenje predmetov MAT (Matematika) 
   - **Google Gemini** — ključ na [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
     (ima brezplačno kvoto).
 
-  Ključ se shrani samo lokalno v tem brskalniku (localStorage) in gre neposredno k
-  izbranemu ponudniku — nikamor drugam. Model (API ime) je prav tako nastavljiv, če se
+  Ključ se shrani v zasebne nastavitve na strežniku (ne v ta javni repozitorij), da ga dobijo vse
+  tvoje naprave; klic za oceno gre neposredno k izbranemu ponudniku. Model (API ime) je prav tako nastavljiv, če se
   privzeti spremeni ali umakne.
   Brez ključa aplikacija deluje naprej — kartice lahko oceniš ročno z gumbi 1–10
   (shrani se kot lastna ocena), ponavljanje in urnik delujeta enako.
@@ -56,6 +57,8 @@ načinu kot prava aplikacija, ikono ima nastavljeno.
 
 ## Zasebnost podatkov
 
-Repozitorij je zaseben. Sama aplikacija (ko je objavljena) je dostopna vsakomur s povezavo
-(statično gostovanje ne pozna zasebnih repozitorijev), vendar nihče drug ne vidi tvojih
-podatkov o učenju — ti so shranjeni izključno lokalno v tvojem brskalniku/napravi.
+Koda aplikacije je javna (GitHub Pages), podatki pa ne: odgovori, ocene in AI ključ so na strežniku in dostopni samo
+s prijavo (geslo StudyLock) oziroma ChatGPT-ju prek OAuth. Strežnik, MCP orodja in testi: repozitorij Poni-9/studylock,
+`src/ut.js` in `docs/USTNI-TRENER.md`.
+
+`daily-cards.json` mora biti čist JSON (brez besedila pred `{`). Strežnik smeti sicer preskoči, stara različica aplikacije pa ne.

@@ -40,6 +40,9 @@ button{font-family:inherit;color:inherit}
 .gear{flex:none;cursor:pointer;background:var(--card);border:1px solid var(--line);color:var(--ink2);border-radius:9px;padding:6px 11px;font-size:.8rem;font-weight:600}
 .gear.on{background:var(--ink);color:#FFFDF8;border-color:var(--ink)}
 .setp{display:none;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.sync{font-size:12px;margin:-2px 0 10px;padding:6px 10px;border-radius:9px;cursor:pointer}
+.sync.ok{color:#0F6E4F;background:#E2F4EE}.sync.wait{color:#8A5A00;background:#FBEFDB}.sync.bad{color:#A3233A;background:#F8E2E6}
+.sync::before{content:"● "}
 .setp.show{display:flex}
 .setp button{flex:1 1 30%;cursor:pointer;background:var(--card);border:1px solid var(--line);color:var(--ink2);border-radius:10px;padding:10px 4px;font-size:.79rem;font-weight:600}
 .hero{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 13px;box-shadow:var(--sh);margin-bottom:10px}
@@ -177,9 +180,13 @@ const DEFAULT_MODEL='claude-sonnet-5';
 const LS_GKEY='ustniTrener.geminiApiKey';
 const LS_GMODEL='ustniTrener.geminiModel';
 const DEFAULT_GMODEL='gemini-flash-latest';
+const API=localStorage.getItem('ustniTrener.api')||'https://studylock.blaz-gregorc05.workers.dev/api/ut';
+const LS_TOKEN='ustniTrener.token',LS_OUTBOX='ustniTrener.outbox',LS_SEQ='ustniTrener.seq',LS_MIGRATED='ustniTrener.migrated';
+const DEVICE=/Android/.test(navigator.userAgent)?(/Mobile/.test(navigator.userAgent)?'telefon':'tablica'):(/iPhone/.test(navigator.userAgent)?'telefon':'računalnik');
 
 let db=null,dictCap=null;
-let cards=[],attempts=[];
+let cards=[],attempts=[],plans=[];
+let browseAll=false;
 let view='menu',filt='all',panelOpen=false;
 let queue=null,qPos=0,cur=null;           // cur = card object
 let S=null;                               // per-question state
@@ -200,7 +207,10 @@ function scoreOf(a){            // učinkovita ocena poskusa 1–10 ali null
   if(a.kind==='self'&&typeof a.ownScore==='number')return a.ownScore;
   return null;}
 
-/* ---------- lokalna shramba (localStorage) — nadomešča Claude artifact db ---------- */
+/* ---------- shramba: lokalni predpomnilnik (localStorage) + sinhronizacija s strežnikom ----------
+   Vsaka sprememba gre najprej v lokalni predpomnilnik in v čakalno vrsto (outbox). Čakalna vrsta se pošlje na strežnik,
+   ko je povezava; brez povezave odgovori ostanejo shranjeni lokalno in se pošljejo kasneje. Operacije so idempotentne
+   (stabilni id-ji), zato ponovno pošiljanje ne ustvari dvojnikov. */
 function lsLoadAll(){try{return JSON.parse(localStorage.getItem(LS_DB)||'{}')||{};}catch(e){return {};}}
 function lsSaveAll(all){try{localStorage.setItem(LS_DB,JSON.stringify(all));}catch(e){console.error(e);throw e;}}
 function clone(v){return v==null?v:JSON.parse(JSON.stringify(v));}
@@ -223,18 +233,83 @@ function makeDb(){
         },
         async set(obj){
           const all=lsLoadAll();all[name]=all[name]||{};all[name][id]=clone(obj);lsSaveAll(all);
+          queueOp({op:'set',coll:name,id,data:obj,ts:Date.now()});
         },
         async update(partial){
           const all=lsLoadAll();all[name]=all[name]||{};
           all[name][id]=Object.assign({},all[name][id]||{},clone(partial));
           lsSaveAll(all);
+          queueOp({op:'update',coll:name,id,data:partial,ts:Date.now()});
         }
       };
     },
     async exportAll(){return lsLoadAll();},
-    async importAll(obj){lsSaveAll(obj);}
+    async importAll(obj){await migrateLocal(obj,true);}
   };
 }
+
+/* ---------- sinhronizacija ---------- */
+const sync={state:'idle',msg:'',last:0,busy:false,timer:null};
+function token(){return localStorage.getItem(LS_TOKEN)||'';}
+function outbox(){try{return JSON.parse(localStorage.getItem(LS_OUTBOX)||'[]');}catch(e){return [];}}
+function saveOutbox(o){localStorage.setItem(LS_OUTBOX,JSON.stringify(o));}
+function queueOp(op){if(!['cards','attempts','daily_stats'].includes(op.coll))return;const o=outbox();o.push(op);saveOutbox(o);scheduleSync(600);}
+function scheduleSync(ms){clearTimeout(sync.timer);sync.timer=setTimeout(syncNow,ms);}
+async function api(path,opt){
+  const r=await fetch(API+path,Object.assign({},opt,{headers:{'Content-Type':'application/json',Authorization:'Bearer '+token()}}));
+  if(r.status===401){localStorage.removeItem(LS_TOKEN);const e=new Error('Prijava je potekla — prijavi se znova.');e.auth=true;throw e;}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||('strežnik: HTTP '+r.status));
+  return d;}
+async function flush(){
+  for(;;){const o=outbox();if(!o.length)return;
+    let n=0,size=0;while(n<o.length&&n<25&&size<900000){size+=JSON.stringify(o[n]).length;n++;}
+    await api('/ops',{method:'POST',body:JSON.stringify({ops:o.slice(0,n)})});
+    saveOutbox(outbox().slice(n));}}
+async function pull(){
+  let since=Number(localStorage.getItem(LS_SEQ)||0),changed=false;
+  for(;;){const d=await api('/changes?since='+since);
+    if(d.docs.length){const all=lsLoadAll();
+      d.docs.forEach(x=>{all[x.coll]=all[x.coll]||{};all[x.coll][x.id]=x.data;});lsSaveAll(all);changed=true;}
+    since=d.seq;localStorage.setItem(LS_SEQ,String(since));if(!d.more)break;}
+  return changed;}
+async function syncNow(){
+  if(!token())return;if(sync.busy){sync.again=true;return;}sync.busy=true;sync.again=false;let changed=false;
+  try{await flush();changed=await pull();sync.state='ok';sync.msg='';sync.last=Date.now();}
+  catch(e){sync.state=e.auth?'auth':(navigator.onLine===false||e instanceof TypeError?'offline':'error');sync.msg=e.message||String(e);}
+  finally{sync.busy=false;}
+  if(sync.state==='auth'){view='login';render();return;}
+  if(changed){await reload();if(view==='menu')render();}else syncBadge();
+  if(sync.again)return syncNow();
+  // Brez povezave ali ob napaki: ponovni poskus čez 5 s (do 60 s), dokler čakalna vrsta ni prazna.
+  if(sync.state!=='ok'){sync.retry=Math.min(60000,(sync.retry||2500)*2);scheduleSync(sync.retry);}else sync.retry=0;}
+function syncBadge(){const el=$('sync');if(!el)return;const n=outbox().length;
+  const t=sync.last?new Intl.DateTimeFormat('sl-SI',{hour:'2-digit',minute:'2-digit'}).format(new Date(sync.last)):'';
+  el.className='sync '+(sync.state==='error'?'bad':(n||sync.state==='offline')?'wait':'ok');
+  el.textContent=sync.state==='error'?('Napaka sinhronizacije: '+sync.msg+' — tapni za ponovni poskus'):
+    (sync.state==='offline'||n)?((n?n+' '+(n===1?'sprememba čaka':'sprememb čaka'):'Brez povezave')+' — shranjeno na napravi, poslano bo samodejno'):
+    (sync.last?'Sinhronizirano '+t:'Sinhroniziram…');
+  el.onclick=()=>syncNow();}
+// Prenos obstoječih lokalnih podatkov na strežnik (enkrat na napravo; novejši napredek zmaga, nič se ne podvoji).
+async function migrateLocal(all,force){
+  if(!force&&localStorage.getItem(LS_MIGRATED))return;
+  const ops=[];['cards','attempts','daily_stats'].forEach(coll=>Object.entries(all[coll]||{}).forEach(([id,data])=>
+    ops.push({op:'migrate',coll,id,data,ts:(data&&(data.lastAttemptAt||data.timestamp))||0})));
+  for(let i=0;i<ops.length;){let n=0,size=0;while(i+n<ops.length&&n<25&&size<900000){size+=JSON.stringify(ops[i+n]).length;n++;}
+    toast('Prenašam napredek na strežnik '+Math.min(i+n,ops.length)+'/'+ops.length+'…');
+    await api('/ops',{method:'POST',body:JSON.stringify({ops:ops.slice(i,i+n)})});i+=n;}
+  localStorage.setItem(LS_MIGRATED,new Date().toISOString());
+  if(ops.length)toast('Napredek prenesen na strežnik ('+ops.length+' zapisov).');}
+async function loadAiSettings(){try{const s=await api('/settings');
+  if(s.provider)localStorage.setItem(LS_PROVIDER,s.provider);
+  [['apiKey',LS_API],['model',LS_MODEL],['geminiApiKey',LS_GKEY],['geminiModel',LS_GMODEL]].forEach(([k,l])=>{if(s[k])localStorage.setItem(l,s[k]);});}catch(e){}}
+async function saveAiSettings(){try{await api('/settings',{method:'POST',body:JSON.stringify({provider:getProvider(),apiKey:getApiKey(),model:localStorage.getItem(LS_MODEL)||'',
+  geminiApiKey:getGeminiKey(),geminiModel:localStorage.getItem(LS_GMODEL)||''})});return true;}catch(e){return false;}}
+async function afterLogin(){
+  await migrateLocal(lsLoadAll(),false);
+  await loadAiSettings();
+  try{await api('/import',{method:'POST',body:'{}'});}catch(e){}
+  await syncNow();}
 function docs(res){return (res&&res.docs?res.docs:res||[]).map(d=>Object.assign({id:d.id},d.data?d.data():d.data));}
 
 /* ---------- narekovanje govora — Web Speech API (vgrajeno v brskalnik, brez Claude računa) ---------- */
@@ -269,21 +344,13 @@ async function init(){
   db=makeDb();
   dictCap=makeDictation();
   if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});}
+  // Samodejna sinhronizacija: vsakih 30 s, ob vrnitvi povezave in ob vrnitvi v aplikacijo (syncNow brez prijave ne naredi nič).
+  setInterval(()=>{if(document.visibilityState==='visible')syncNow();},30000);
+  window.addEventListener('online',()=>syncNow());
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncNow();});
+  if(!token()){view='login';render();return;}
   await reload();render();
-  await loadDailyQuestions();
-  await reload();
-  if(view==='menu')render();
-}
-async function loadDailyQuestions(){
-  try{
-    const response=await fetch('./daily-cards.json',{cache:'no-store'});
-    if(!response.ok)return;
-    const pack=await response.json();
-    if(!Array.isArray(pack.questions))return;
-    await mergeQuestions(pack.questions);
-  }catch(error){
-    console.warn('Dnevni paket ni dosegljiv.',error);
-  }
+  afterLogin().catch(e=>{sync.state='error';sync.msg=e.message;syncBadge();});
 }
 async function mergeQuestions(items,onProgress=()=>{}){
   let cr=0,up=0,same=0,bad=0;const badIds=[];
@@ -304,10 +371,16 @@ async function mergeQuestions(items,onProgress=()=>{}){
 async function reload(){
   try{cards=docs(await db.collection('cards').get()).map(c=>({...c,subject:normalizeSubject(c.subject)}));}catch(e){toast('Napaka pri branju kartic: '+(e.message||e));}
   try{attempts=docs(await db.collection('attempts').get()).map(a=>({...a,subject:normalizeSubject(a.subject)}));}catch(e){attempts=[];}
+  try{plans=docs(await db.collection('plans').get());}catch(e){plans=[];}
 }
 
 /* ---------- vrsta ---------- */
-function dueList(){const t=today();
+function todayPlan(){return plans.find(p=>p.id===today())||null;}
+function planCards(){const p=todayPlan();if(!p)return [];return (p.ids||[]).map(id=>cards.find(c=>c.id===id)).filter(c=>c&&!c.archived);}
+function answeredToday(id){const t=today();return attempts.some(a=>a.conceptId===id&&a.date===t&&scoreOf(a)!=null&&a.kind!=='own');}
+// Za danes: samo vprašanja iz izbora, ki ga je določil ChatGPT, in ki danes še niso ocenjena.
+function dueList(){if(todayPlan())return planCards().filter(c=>!answeredToday(c.id)||c.unfinished);return [];}
+function allDueList(){const t=today();
   const d=cards.filter(c=>c.unfinished===true||(c.dueDate&&c.dueDate<=t));
   d.sort((a,b)=>{if(!!a.unfinished!==!!b.unfinished)return a.unfinished?-1:1;
     if(!!a.star!==!!b.star)return a.star?-1:1;
@@ -315,12 +388,13 @@ function dueList(){const t=today();
     if((a.dueDate||'')!==(b.dueDate||''))return (a.dueDate||'').localeCompare(b.dueDate||'');
     return ra-rb;});
   return d;}
-function doneToday(){const t=today();return new Set(attempts.filter(a=>a.date===t&&scoreOf(a)!=null).map(a=>a.conceptId)).size;}
+function doneToday(){const ids=new Set(planCards().map(c=>c.id));return planCards().filter(c=>answeredToday(c.id)&&!c.unfinished).length;}
 function streak(){const set=new Set(attempts.map(a=>a.date));let n=0,d=today();
   if(!set.has(d))d=addDays(d,-1);while(set.has(d)){n++;d=addDays(d,-1);}return n;}
 
 /* ---------- render ---------- */
 function render(){
+  if(view==='login')return renderLogin();
   if(view==='menu')return renderMenu();
   if(view==='study')return renderStudy();
   if(view==='povzetek')return renderPovzetek();
@@ -339,15 +413,22 @@ function renderMenu(){
     '<button class="gear'+(panelOpen?' on':'')+'" id="gear">Več</button></div>'+
     '<div class="hero"><div class="hrow"><div class="ring"><svg width="56" height="56" viewBox="0 0 56 56"><circle class="bg" cx="28" cy="28" r="22"></circle>'+
     '<circle class="fg" cx="28" cy="28" r="22" stroke-dasharray="'+(frac*C).toFixed(1)+' '+C.toFixed(1)+'"></circle></svg><div class="lab"><b>'+done+'/'+goal+'</b></div></div>'+
-    '<div class="hstat"><div class="big">'+(due.length?('Še '+due.length+' '+(due.length===1?'kartica':'kartic')+' danes'):(cards.length?'Dnevni cilj dosežen':'Ni kartic — uvozi paket'))+'</div>'+
-    '<div class="sm">'+subjects().map(s=>esc(s)+' <b>'+due.filter(c=>c.subject===s).length+'</b>').join(' · ')+(cards.length?' · skupaj '+cards.length:'')+'</div></div>'+
+    '<div class="hstat"><div class="big">'+(!todayPlan()?'Današnji izbor še ni določen':due.length?('Še '+due.length+' '+(due.length===1?'kartica':'kartic')+' danes'):'Dnevni cilj dosežen')+'</div>'+
+    '<div class="sm">'+(todayPlan()?Array.from(new Set(planCards().map(c=>c.subject))).map(s=>esc(s)+' <b>'+due.filter(c=>c.subject===s).length+'</b>').join(' · '):'ChatGPT ga objavi zjutraj')+'</div></div>'+
     '<div class="streak"><b>'+streak()+'</b><span>dni</span></div></div></div>'+
-    '<div class="setp'+(panelOpen?' show':'')+'"><button id="pPov">Povzetek</button><button id="pUvoz">Uvoz</button><button id="pTest">Preizkus AI</button><button id="pSet">Nastavitve</button></div>'+
+    '<div class="sync" id="sync"></div>'+
+    '<div class="setp'+(panelOpen?' show':'')+'"><button id="pPov">Povzetek</button><button id="pUvoz">Uvoz</button><button id="pTest">Preizkus AI</button><button id="pSet">Nastavitve</button><button id="pAll">'+(browseAll?'Samo današnji izbor':'Vsa vprašanja')+'</button></div>'+
     '<button class="rand" id="start"'+(due.length?'':' disabled')+'>'+(inProg?'Nadaljuj':'Začni učenje')+(due.length?' — '+due.length+' za danes':'')+'</button>'+
-    '<div class="filts"><button data-f="all">Vse</button><button data-f="due">Danes</button><button data-f="weak">Slabe</button><button data-f="star">Označene</button></div>';
+    (browseAll?'<div class="filts"><button data-f="all">Vse</button><button data-f="due">Zapadle</button><button data-f="weak">Slabe</button><button data-f="star">Označene</button></div>':'');
   const t=today();let any=false;
-  subjects().forEach(s=>{const col=colOf(s);let rows='',n=0;
-    cards.filter(c=>c.subject===s).sort((a,b)=>a.id.localeCompare(b.id)).forEach(c=>{n++;
+  // Privzeto: IZKLJUČNO današnji izbor (v vrstnem redu, ki ga je določil ChatGPT). Vsa vprašanja samo na zahtevo (Več → Vsa vprašanja).
+  const pool=browseAll?cards.filter(c=>!c.archived).sort((a,b)=>a.id.localeCompare(b.id)):planCards();
+  const subjOrder=browseAll?subjects():Array.from(new Set(pool.map(c=>c.subject)));
+  subjOrder.forEach(s=>{const col=colOf(s);let rows='',n=0;
+    pool.filter(c=>c.subject===s).forEach(c=>{n++;
+      if(!browseAll){const r=c.lastScore,done=answeredToday(c.id)&&!c.unfinished;
+        rows+='<button class="qrow '+(done?gcls(r):'')+'" data-id="'+esc(c.id)+'"><span class="n">'+n+'.</span><span class="t">'+(c.star?'★ ':'')+esc(c.question)+
+          '<small>'+(c.unfinished?'nedokončano':done?'danes opravljeno':(!c.lastAttemptAt?'novo':'ponovitev'))+'</small></span><span class="sc">'+(done&&r!=null?r:'–')+'</span></button>';return;}
       const r=c.lastScore;
       if(filt==='weak'&&!(r!=null&&r<=5))return;
       if(filt==='star'&&!c.star)return;
@@ -355,19 +436,22 @@ function renderMenu(){
       rows+='<button class="qrow '+gcls(r)+'" data-id="'+esc(c.id)+'"><span class="n">'+n+'.</span><span class="t">'+(c.star?'★ ':'')+esc(c.question)+
         '<small>'+(c.unfinished?'nedokončano':(!c.lastAttemptAt?'novo':(c.dueDate<=t?'za ponovitev':'naslednjič '+esc(c.dueDate))))+'</small></span><span class="sc">'+(r!=null?r:'–')+'</span></button>';});
     if(rows){any=true;h+='<div class="sect" style="background:'+col[1]+';color:'+col[0]+'">'+esc(s)+'</div><div class="list">'+rows+'</div>';}});
-  if(!any)h+='<div class="rbox">'+(cards.length?'Ni vprašanj v tem filtru.':'Ni še nobene kartice. Odpri Več → Uvoz.')+'</div>';
+  if(!any)h+='<div class="rbox">'+(browseAll?'Ni vprašanj v tem filtru.':(todayPlan()?'V današnjem izboru ni vprašanj.':'ChatGPT današnjega izbora še ni objavil. Ko ga objavi, se tukaj pokaže samodejno.'))+'</div>';
   $('app').innerHTML=h;
   document.querySelectorAll('.filts button').forEach(b=>{b.classList.toggle('on',b.dataset.f===filt);b.onclick=()=>{filt=b.dataset.f;renderMenu();};});
   document.querySelectorAll('.qrow').forEach(b=>b.onclick=()=>{queue=null;openQ(cards.find(c=>c.id===b.dataset.id));});
   $('gear').onclick=()=>{panelOpen=!panelOpen;renderMenu();};
+  $('pAll').onclick=()=>{browseAll=!browseAll;filt='all';renderMenu();};
+  syncBadge();
   $('pPov').onclick=()=>{view='povzetek';render();};$('pUvoz').onclick=()=>{view='uvoz';render();};$('pTest').onclick=()=>{view='test';render();};$('pSet').onclick=()=>{view='nastavitve';render();};
   $('start').onclick=()=>{if(!(queue&&qPos<queue.length)){queue=dueList();qPos=0;}if(queue.length)openQ(queue[qPos]);};
+  if(!due.length)$('start').disabled=true;
   typeset($('app'));
 }
 
 /* ---------- vprašanje ---------- */
 function openQ(c){if(!c)return;cur=c;
-  S={phase:(!c.lastAttemptAt&&(c.excerptText||c.excerptImageUrl))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false};
+  S={t0:Date.now(),phase:(!c.lastAttemptAt&&(c.excerptText||c.excerptImageUrl))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false};
   view='study';render();window.scrollTo(0,0);}
 function excerptHtml(c){return (c.excerptText?'<div class="ansbox">'+esc(c.excerptText)+'</div>':'')+
   (c.excerptImageUrl?'<div class="sghint" style="margin-top:9px">Izrezek iz PDF-ja — tapni za povečavo</div><img class="cropimg" src="'+esc(c.excerptImageUrl)+'" alt="izrezek">':'')||
@@ -523,7 +607,9 @@ function schedule(c,score,hint){const t=today(),lvl=c.intervalLevel||0;let nl=lv
   else{nl=0;due=t;again=2;}
   return {nl,due,again};}
 async function saveAttempt(c,rec){const ts=Date.now();
-  const a=Object.assign({conceptId:c.id,subject:c.subject,date:today(),first:!c.lastAttemptAt,timestamp:ts},rec);
+  const dur=S&&S.t0?Math.min(3600,Math.round((ts-S.t0)/1000)):null;
+  const a=Object.assign({conceptId:c.id,subject:c.subject,date:today(),first:!c.lastAttemptAt,timestamp:ts,durationSec:dur,device:DEVICE},rec);
+  if(S)S.t0=ts;
   try{await db.doc('attempts/'+c.id+'__'+ts).set(a);attempts.push(a);}catch(e){console.error(e);toast('Poskusa ni bilo mogoče shraniti.');}
   return a;}
 async function applyScore(c,score,hint){const s=schedule(c,score,hint);
@@ -610,7 +696,7 @@ function renderUvoz(){
     '<div class="panel"><h2>Ali prilepi JSON</h2><textarea class="mono" id="box" placeholder="[ { ... } ]"></textarea>'+
     '<button class="rand" id="imp" style="margin-top:8px">Uvozi iz polja</button>'+
     '<pre class="raw muted">{ "id": "trajni-id-pojma", "subject": "MAT III", "date": "2026-11-25",\n  "pdfRef": "vir, stran", "excerptText": "…",\n  "excerptImageUrl": "data:image/webp;base64,… ali null",\n  "question": "…", "criteria": ["…"], "kind": "qa" }</pre></div>'+
-    '<div class="panel"><h2>Varnostna kopija</h2><div class="muted">Vsi podatki so shranjeni samo v tem brskalniku (localStorage). Redno izvozi kopijo, da jih ne izgubiš ob menjavi naprave ali brisanju podatkov brskalnika.</div>'+
+    '<div class="panel"><h2>Varnostna kopija</h2><div class="muted">Podatki so na strežniku (vse naprave). Izvoz prenese celotno kopijo s strežnika; uvoz kopije jo združi s strežnikom brez podvajanja.</div>'+
     '<div class="acts" style="margin-top:10px"><button class="b-sec" id="exp">Izvozi kopijo (.json)</button><label class="filebtn" style="flex:1;margin:0"><span style="display:block">Uvozi kopijo</span><input type="file" accept=".json,application/json" id="impAll"></label></div></div>';
   wireBack();
   $('imgpick').onchange=ev=>{const f=ev.target.files&&ev.target.files[0];if(f)handleImgFile(f);ev.target.value='';};
@@ -628,10 +714,10 @@ function renderUvoz(){
   $('imp').onclick=()=>doImport($('box').value);
   $('fi').onchange=ev=>{const f=ev.target.files&&ev.target.files[0];if(!f)return;say('Berem datoteko ('+Math.round(f.size/1024)+' KB)…');
     const r=new FileReader();r.onload=()=>doImport(r.result);r.onerror=()=>say('Datoteke ni bilo mogoče prebrati.');r.readAsText(f);};
-  $('exp').onclick=async()=>{const all=await db.exportAll();const blob=new Blob([JSON.stringify(all,null,0)],{type:'application/json'});
+  $('exp').onclick=async()=>{let all;try{const r=await fetch(API+'/export',{headers:{Authorization:'Bearer '+token()}});if(!r.ok)throw 0;all=await r.json();}catch(e){all=await db.exportAll();toast('Strežnik ni dosegljiv – izvažam kopijo s te naprave.');}const blob=new Blob([JSON.stringify(all,null,0)],{type:'application/json'});
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='ustni-trener-kopija-'+today()+'.json';a.click();URL.revokeObjectURL(a.href);};
   $('impAll').onchange=ev=>{const f=ev.target.files&&ev.target.files[0];if(!f)return;
-    const r=new FileReader();r.onload=async()=>{try{await db.importAll(JSON.parse(r.result));await reload();say('Varnostna kopija uvožena.');}catch(e){say('Napaka pri uvozu kopije: '+e.message);}};r.readAsText(f);};
+    const r=new FileReader();r.onload=async()=>{try{const o=JSON.parse(r.result);const all=lsLoadAll();['cards','attempts','daily_stats'].forEach(k=>{all[k]=Object.assign({},o[k]||{},all[k]||{});});lsSaveAll(all);await db.importAll(o);await syncNow();await reload();say('Varnostna kopija uvožena in združena s strežnikom.');}catch(e){say('Napaka pri uvozu kopije: '+e.message);}};r.readAsText(f);};
 }
 function imageToDataUrl(file){return new Promise((resolve,reject)=>{
   const reader=new FileReader();
@@ -681,13 +767,29 @@ async function doImport(raw){let items;
   say('Novih: '+cr+' · posodobljenih: '+up+' · brez sprememb: '+same+' · napak: '+bad+(badIds.length?' ('+badIds.slice(0,4).join('; ')+')':''));
 }
 
+/* ---------- prijava (isto geslo kot StudyLock) ---------- */
+function renderLogin(){
+  $('app').innerHTML='<div class="hd"><div class="hd-t">Ustni trener</div></div>'+
+    '<div class="panel"><h2>Prijava</h2><div class="muted" style="margin-bottom:10px">Vpiši geslo StudyLock. Tvoji odgovori in ocene se nato shranjujejo na strežnik, vidijo jih vse tvoje naprave in ChatGPT.</div>'+
+    '<input class="txt" id="pw" type="password" autocomplete="current-password" placeholder="geslo" style="width:100%;margin-bottom:10px">'+
+    '<button class="rand" id="li">Prijava</button><div class="muted" id="lerr" style="margin-top:8px"></div>'+
+    '<div class="muted" style="margin-top:12px">Pozabljeno geslo: na <a href="https://studylock.blaz-gregorc05.workers.dev/" target="_blank" rel="noopener">plošči StudyLock</a> izberi »Pošlji povezavo na Gmail«.</div></div>';
+  const go=async()=>{const b=$('li');b.disabled=true;$('lerr').textContent='Prijavljam…';
+    try{const r=await fetch(API+'/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('pw').value,device:DEVICE})});
+      const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Prijava ni uspela.');
+      localStorage.setItem(LS_TOKEN,d.token);$('lerr').textContent='Prenašam podatke…';
+      await afterLogin();await reload();view='menu';render();
+    }catch(e){$('lerr').textContent=e.message||'Ni povezave s strežnikom.';b.disabled=false;}};
+  $('li').onclick=go;$('pw').onkeydown=e=>{if(e.key==='Enter')go();};$('pw').focus();
+}
+
 /* ---------- nastavitve ---------- */
 function renderNastavitve(){
   const provider=getProvider();
   const key=getApiKey(),model=getModel();
   const gkey=getGeminiKey(),gmodel=getGeminiModel();
   $('app').innerHTML=backBar('Nastavitve')+
-    '<div class="panel"><h2>AI ocenjevanje</h2><div class="muted">Aplikacija teče samostojno, brez Claude računa. Za AI oceno odgovorov izberi ponudnika in vnesi svoj lasten API ključ — shrani se samo lokalno v tem brskalniku in gre neposredno k ponudniku, nikamor drugam.</div>'+
+    '<div class="panel"><h2>AI ocenjevanje</h2><div class="muted">Za AI oceno odgovorov izberi ponudnika in vnesi svoj API ključ. Shrani se v tvoj zasebni račun na strežniku (ne v javni GitHub), zato ga vse tvoje naprave dobijo samodejno. Ocenjevanje gre neposredno k ponudniku.</div>'+
     '<div style="height:10px"></div><div class="filts" style="margin-bottom:12px">'+
     '<button data-p="anthropic" class="'+(provider==='anthropic'?'on':'')+'">Anthropic (Claude)</button>'+
     '<button data-p="gemini" class="'+(provider==='gemini'?'on':'')+'">Google Gemini</button></div>'+
@@ -706,20 +808,25 @@ function renderNastavitve(){
     '<div class="acts"><button class="b-next" id="save">Shrani</button><button class="b-sec" id="clear">Izbriši ključ</button></div>'+
     '<div class="muted" id="st" style="margin-top:4px"></div></div>'+
     '<div class="panel"><h2>Brez AI ključa</h2><div class="muted">Kartice lahko ocenjuješ tudi ročno z gumbi 1–10 (shrani se kot lastna ocena) — ponavljanje in urnik delujeta enako, samo brez samodejne AI povratne informacije.</div></div>'+
+    '<div class="panel"><h2>Račun in sinhronizacija</h2><div class="muted">Prijavljen kot lastnik (geslo StudyLock) · naprava: '+esc(DEVICE)+'. Odgovori in ocene se shranjujejo na strežnik in jih ChatGPT bere prek MCP.</div>'+
+    '<div class="acts" style="margin-top:10px"><button class="b-sec" id="sy">Sinhroniziraj zdaj</button><button class="b-sec" id="lo">Odjava s te naprave</button></div></div>'+
     '<div class="panel"><h2>Narekovanje</h2><div class="muted">'+(dictCap?'Narekovanje govora deluje prek vgrajenega prepoznavanja govora v brskalniku (najbolje v Chrome). Ob prvi uporabi dovoli dostop do mikrofona.':'Ta brskalnik ne podpira narekovanja govora — uporabi Chrome, ali pa odgovore tipkaj.')+'</div></div>';
   wireBack();
+  $('sy').onclick=async()=>{await syncNow();toast(sync.state==='ok'?'Sinhronizirano.':sync.msg||'Brez povezave.');};
+  $('lo').onclick=()=>{if(outbox().length&&!confirm('Nekaj sprememb še ni poslanih na strežnik. Vseeno odjavim?'))return;localStorage.removeItem(LS_TOKEN);view='login';render();};
   document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{localStorage.setItem(LS_PROVIDER,b.dataset.p);renderNastavitve();});
   $('save').onclick=()=>{
     localStorage.setItem(LS_API,$('k').value.trim());
     const m=$('m').value.trim();if(m)localStorage.setItem(LS_MODEL,m);else localStorage.removeItem(LS_MODEL);
     localStorage.setItem(LS_GKEY,$('gk').value.trim());
     const gm=$('gm').value.trim();if(gm)localStorage.setItem(LS_GMODEL,gm);else localStorage.removeItem(LS_GMODEL);
-    $('st').textContent='Shranjeno.';
+    $('st').textContent='Shranjujem…';
+    saveAiSettings().then(ok=>{$('st').textContent=ok?'Shranjeno – velja na vseh tvojih napravah.':'Shranjeno samo na tej napravi (strežnik ni dosegljiv).';});
   };
   $('clear').onclick=()=>{
     if(getProvider()==='gemini'){localStorage.removeItem(LS_GKEY);localStorage.removeItem(LS_GMODEL);}
     else{localStorage.removeItem(LS_API);localStorage.removeItem(LS_MODEL);}
-    renderNastavitve();
+    saveAiSettings();renderNastavitve();
   };
 }
 
