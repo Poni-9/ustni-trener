@@ -301,6 +301,7 @@ async function migrateLocal(all,force){
   localStorage.setItem(LS_MIGRATED,new Date().toISOString());
   if(ops.length)toast('Napredek prenesen na strežnik ('+ops.length+' zapisov).');}
 async function loadAiSettings(){try{const s=await api('/settings');
+  if(!s.apiKey&&!s.geminiApiKey&&(getApiKey()||getGeminiKey())){await saveAiSettings();return;} // ključ s te naprave postane skupen
   if(s.provider)localStorage.setItem(LS_PROVIDER,s.provider);
   [['apiKey',LS_API],['model',LS_MODEL],['geminiApiKey',LS_GKEY],['geminiModel',LS_GMODEL]].forEach(([k,l])=>{if(s[k])localStorage.setItem(l,s[k]);});}catch(e){}}
 async function saveAiSettings(){try{await api('/settings',{method:'POST',body:JSON.stringify({provider:getProvider(),apiKey:getApiKey(),model:localStorage.getItem(LS_MODEL)||'',
