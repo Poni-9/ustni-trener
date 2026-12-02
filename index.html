@@ -464,7 +464,7 @@ function renderMenu(){
 
 /* ---------- vprašanje ---------- */
 function openQ(c){if(!c)return;cur=c;
-  S={t0:Date.now(),phase:(!c.lastAttemptAt&&hasSupport(c))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false,pad:false,strokes:[],padH:420,padW:0,eraser:false,imgs:[],more:false};
+  S={t0:Date.now(),phase:(!c.lastAttemptAt&&hasSupport(c))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false,pad:false,strokes:[],padH:420,padW:0,eraser:false,imgs:[],more:false,pz:false};
   view='study';render();window.scrollTo(0,0);}
 function hasSupport(c){return !!(c.explanation||c.answer||c.excerptText||c.excerptImageUrl);}
 function texBlock(x){x=String(x);return /\\\(|\\\[|\$/.test(x)?esc(x):'\\['+esc(x)+'\\]';}
@@ -510,6 +510,7 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
     '<textarea id="ta" placeholder="Govori ali tipkaj odgovor. Lahko ga tudi napišeš s pisalom, slikaš ali prilepiš kot sliko.">'+esc(S.text)+'</textarea></div>'+
     '<div class="micst" id="micst">'+(dictCap?'':'Narekovanje v tem brskalniku ni podprto — tipkaj, piši s pisalom ali prilepi sliko.')+'</div>'+
     '<div class="ansbtns"><button id="padb"'+(S.pad?' class="on"':'')+'>'+(S.pad?'Skrij pisanje':'Piši s pisalom')+'</button><button id="camb">Slikaj</button><button id="pasteb">Prilepi sliko</button><input type="file" accept="image/*" capture="environment" id="camin" hidden></div>'+
+    (S.pz?'<div class="pastezone" id="anspz" contenteditable="true" data-ph="Tapni sem, nato dolgo pritisni in izberi Prilepi (ali tapni sliko v odložišču tipkovnice)">Tapni sem, nato dolgo pritisni in izberi Prilepi (ali tapni sliko v odložišču tipkovnice)</div>':'')+
     (S.pad?'<div class="padwrap"><canvas id="pad"></canvas><div class="padtools"><button id="pundo">Razveljavi</button><button id="perase"'+(S.eraser?' class="on"':'')+'>Radirka</button><button id="pmore">Več prostora</button><button id="pclear">Počisti</button></div></div>':'')+
     S.imgs.map((u,i)=>'<div class="ansimg"><img src="'+u+'" alt="Slika odgovora '+(i+1)+'"><button class="imgx" data-i="'+i+'">Odstrani sliko '+(S.imgs.length>1?(i+1):'')+'</button></div>').join('')+
     '<button class="grade" id="grade"'+(S.busy?' disabled':'')+'>'+(S.busy?'Ocenjujem…':(S.res&&!S.res.ok?'Poskusi znova z AI':'Oceni z AI'))+'</button><div id="res">'+resHtml()+'</div>';
@@ -532,6 +533,7 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
   $('padb').onclick=()=>{S.pad=!S.pad;render();};$('pasteb').onclick=pasteFromClipboard;
   $('camb').onclick=()=>$('camin').click();$('camin').onchange=ev=>{const f=ev.target.files&&ev.target.files[0];if(f)setAnswerImage(f,'Slika odgovora je dodana.');};
   document.querySelectorAll('.imgx').forEach(b=>b.onclick=()=>{S.imgs.splice(+b.dataset.i,1);render();});
+  wireAnsPaste();
   if(S.pad){initPad();$('pundo').onclick=()=>{S.strokes.pop();render();};$('perase').onclick=()=>{S.eraser=!S.eraser;render();};
     $('pmore').onclick=()=>{S.padH+=300;render();};$('pclear').onclick=()=>{S.strokes=[];S.eraser=false;render();};}
   $('star').onclick=async()=>{c.star=!c.star;try{await db.doc('cards/'+c.id).update({star:c.star});}catch(e){}render();};
@@ -801,12 +803,31 @@ function padDataUrl(){if(!S||!S.strokes||!S.strokes.some(s=>!s.e))return null;
 async function setAnswerImage(file,msg){try{const u=await imageToDataUrl(file,1600);if(view!=='study'||!S)return;
     if(S.imgs.length>=3){toast('Največ 3 slike na odgovor. Eno najprej odstrani.');return;}S.imgs.push(u);render();toast(msg||'Slika odgovora je prilepljena.');}
   catch(e){toast('Slike ni bilo mogoče prebrati.');}}
+// Gumb »Prilepi sliko«: najprej poskusi prebrati odložišče; če brskalnik tega ne dovoli ali slike ne vidi
+// (na Androidu pogosto pri slikah, kopiranih iz Galerije ali Samsung Notes), odpre polje za lepljenje.
 async function pasteFromClipboard(){
-  if(!navigator.clipboard||!navigator.clipboard.read){toast('Dolgo pritisni v polje za odgovor in izberi Prilepi.');return;}
+  const openZone=msg=>{S.pz=true;render();const z=$('anspz');if(z){z.focus();z.scrollIntoView({block:'center'});}toast(msg);};
+  if(!navigator.clipboard||!navigator.clipboard.read){openZone('Tapni v okvir, dolgo pritisni in izberi Prilepi.');return;}
   try{const items=await navigator.clipboard.read();
     for(const it of items){const t=it.types.find(x=>x.indexOf('image/')===0);if(t){await setAnswerImage(await it.getType(t));return;}}
-    toast('V odložišču ni slike. Najprej kopiraj sliko, nato pritisni Prilepi sliko.');
-  }catch(e){toast('Brskalnik ni dovolil branja odložišča. Dolgo pritisni v polje za odgovor in izberi Prilepi.');}}
+    openZone('Brskalnik v odložišču ne vidi slike. Tapni v okvir, dolgo pritisni in izberi Prilepi.');
+  }catch(e){openZone('Tapni v okvir, dolgo pritisni in izberi Prilepi.');}}
+function wireAnsPaste(){const z=$('anspz');if(!z)return;
+  const imgOf=list=>{for(const f of (list||[]))if(f&&f.type&&f.type.indexOf('image/')===0)return f;return null;};
+  const take=async src=>{try{let b=src;if(typeof src==='string'){const r=await fetch(src);b=await r.blob();}await setAnswerImage(b);return true;}catch(e){return false;}};
+  const scan=async()=>{const im=z.querySelector('img');const txt=z.textContent.trim();
+    if(im&&im.src){const ok=await take(im.src);if(!ok){toast('Te slike brskalnik ne da prebrati. Uporabi Slikaj.');z.textContent='';}}
+    else if(txt&&txt!==z.dataset.ph){toast('V odložišču je bilo besedilo, ne slika. Kopiraj sliko in prilepi znova.');z.textContent='';}};
+  z.addEventListener('focus',()=>{if(z.textContent.trim()===z.dataset.ph)z.textContent='';});
+  z.addEventListener('paste',ev=>{const cd=ev.clipboardData;let f=null;
+    for(const it of ((cd&&cd.items)||[]))if(it.type&&it.type.indexOf('image/')===0){f=it.getAsFile();break;}
+    if(!f)f=imgOf(cd&&cd.files);
+    ev.stopPropagation();
+    if(f){ev.preventDefault();take(f);return;}
+    setTimeout(scan,200);}); // slike ni v dogodku: brskalnik jo morda vstavi kot <img>
+  z.addEventListener('beforeinput',ev=>{const f=imgOf(ev.dataTransfer&&ev.dataTransfer.files);if(f){ev.preventDefault();take(f);}});
+  z.addEventListener('input',()=>setTimeout(scan,200));
+  z.addEventListener('drop',ev=>{const f=imgOf(ev.dataTransfer&&ev.dataTransfer.files);if(f){ev.preventDefault();take(f);}});}
 document.addEventListener('paste',ev=>{if(view!=='study'||!S||S.phase==='read')return;
   const items=(ev.clipboardData&&ev.clipboardData.items)||[];
   for(const it of items)if(it.type&&it.type.indexOf('image/')===0){const f=it.getAsFile();if(f){ev.preventDefault();setAnswerImage(f);}return;}});
