@@ -360,6 +360,8 @@ async function mergeQuestions(items,onProgress=()=>{}){
     const id=String(it.id).trim().replace(/[^\w\-]/g,'_');
     const content={subject:normalizeSubject(String(it.subject)),pdfRef:it.pdfRef||'',excerptText:it.excerptText||'',excerptImageUrl:it.excerptImageUrl||null,
       question:String(it.question),criteria:Array.isArray(it.criteria)?it.criteria.map(String):[],kind:it.kind||'qa'};
+    if(it.explanation!=null)content.explanation=String(it.explanation);if(it.answer!=null)content.answer=String(it.answer);
+    if(Array.isArray(it.formulas))content.formulas=it.formulas.map(String);
     try{const ref=db.doc('cards/'+id),snap=await ref.get();
       if(!snap.exists){const d=it.date||today();
         await ref.set(Object.assign({},content,{dateAdded:d,status:'new',dueDate:d,intervalLevel:0,unfinished:false,lastAttemptAt:null,history:[]}));cr++;}
@@ -452,11 +454,24 @@ function renderMenu(){
 
 /* ---------- vprašanje ---------- */
 function openQ(c){if(!c)return;cur=c;
-  S={t0:Date.now(),phase:(!c.lastAttemptAt&&(c.excerptText||c.excerptImageUrl))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false};
+  S={t0:Date.now(),phase:(!c.lastAttemptAt&&hasSupport(c))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false};
   view='study';render();window.scrollTo(0,0);}
-function excerptHtml(c){return (c.excerptText?'<div class="ansbox">'+esc(c.excerptText)+'</div>':'')+
-  (c.excerptImageUrl?'<div class="sghint" style="margin-top:9px">Izrezek iz PDF-ja — tapni za povečavo</div><img class="cropimg" src="'+esc(c.excerptImageUrl)+'" alt="izrezek">':'')||
-  '<div class="rbox">Ta kartica nima izrezka.</div>';}
+function hasSupport(c){return !!(c.explanation||c.answer||c.excerptText||c.excerptImageUrl);}
+function texBlock(x){x=String(x);return /\\\(|\\\[|\$/.test(x)?esc(x):'\\['+esc(x)+'\\]';}
+/* Učna opora kartice: razlaga, povzetek, formule, vzorčni odgovor in izrezek iz gradiva (v tem vrstnem redu). */
+function excerptHtml(c,withAnswer){
+  const lab=t=>'<div class="sghint" style="margin-top:11px">'+t+'</div>';
+  const f=Array.isArray(c.formulas)?c.formulas.filter(Boolean):[];
+  const ks=Array.isArray(c.criteria)?c.criteria.filter(Boolean):[];
+  let h='';
+  if(c.explanation)h+=lab('Razlaga')+'<div class="ansbox">'+esc(c.explanation)+'</div>';
+  if(c.excerptText)h+=lab(c.explanation?'Povzetek':'Razlaga')+'<div class="ansbox">'+esc(c.excerptText)+'</div>';
+  if(withAnswer!==false&&ks.length)h+=lab('Za 10 moraš povedati')+'<div class="rbox"><ol style="margin:0;padding-left:20px">'+ks.map(k=>'<li>'+esc(k)+'</li>').join('')+'</ol></div>';
+  if(f.length)h+=lab('Formule')+'<div class="ansbox">'+f.map(texBlock).join('')+'</div>';
+  if(withAnswer!==false&&c.answer)h+=lab('Vzorčni odgovor za 10')+'<div class="ansbox">'+esc(c.answer)+'</div>';
+  if(c.excerptImageUrl)h+=lab('Izrezek iz gradiva'+(c.pdfRef?' ('+esc(c.pdfRef)+')':'')+' — tapni za povečavo')+'<img class="cropimg" src="'+esc(c.excerptImageUrl)+'" alt="izrezek">';
+  if(!c.explanation&&!c.answer)h+='<div class="rbox">Ta kartica še nima celotne razlage in vzorčnega odgovora. V klepetu napiši »razloži '+esc(c.id||'kartico')+'«.</div>';
+  return h;}
 function renderStudy(){const c=cur,col=colOf(c.subject);
   document.documentElement.style.setProperty('--ac',col[0]);document.documentElement.style.setProperty('--acbg',col[1]);
   const due=dueList(),done=doneToday(),goal=done+due.length,fr=goal?Math.round(done/goal*100):0;
@@ -465,7 +480,7 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
     '<div class="dayline"><div class="dl-bar"><i style="width:'+fr+'%"></i></div><div class="dl-txt">'+done+'/'+goal+(due.length?' · še '+due.length:'')+'</div></div>';
   if(S.phase==='read'){
     h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+' · novo'+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
-      '<div class="speak" style="margin-top:6px">Preberi izrezek. Ko ga skriješ, dobiš eno vprašanje.</div></div>'+excerptHtml(c)+
+      '<div class="qt">'+esc(c.question)+'</div><div class="speak" style="margin-top:6px">Najprej preberi razlago, točke za 10 in vzorčni odgovor. Ko jih skriješ, odgovarjaš iz glave.</div></div>'+excerptHtml(c)+
       '<div style="height:10px"></div><button class="grade" id="hide">Prebral sem — skrij in vprašaj</button>';
     $('app').innerHTML=h;wireBack();wireImgs();$('hide').onclick=()=>{S.phase='ask';render();window.scrollTo(0,0);};typeset($('app'));return;}
   const ks=Array.isArray(c.criteria)?c.criteria:[];
@@ -473,7 +488,7 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
     '<div class="qt">'+esc(c.question)+'</div><div class="speak">Najprej povej odgovor <b>na glas</b> — nato preveri spodaj.</div></div>';
   if(ks.length)h+='<button class="hintb" id="hint">'+(S.hint?'Skrij namig':'Namig — ključne točke')+'</button>'+
     (S.hint?'<div class="kbox"><div class="chips">'+ks.map(k=>'<span class="kchip">'+esc(k)+'</span>').join('')+'</div></div>':'');
-  h+='<button class="solbtn'+(S.solOpen?' open':'')+'" id="sol">'+(S.solOpen?'Skrij izrezek':'Pokaži izrezek')+'</button>'+
+  h+='<button class="solbtn'+(S.solOpen?' open':'')+'" id="sol">'+(S.solOpen?'Skrij razlago in odgovor':'Pokaži razlago in odgovor')+'</button>'+
     '<div class="sol'+(S.solOpen?' show':'')+'">'+excerptHtml(c)+'</div>'+
     '<div class="sep"><span>ocenjevanje</span></div>'+
     '<div class="inrow"><button class="mic'+(S.live?' live':'')+'" id="mic"'+(dictCap?'':' disabled')+'>'+MIC+'<span>'+(S.live?'ustavi':'govori')+'</span></button>'+
@@ -514,6 +529,7 @@ function resHtml(){const r=S.res;if(!r)return '';
   if(a.manjka)h+='<div class="rbox plus"><b>Za 10 bi moral povedati še:</b><div style="margin-top:6px">'+esc(a.manjka)+'</div></div>';
   else h+='<div class="rbox" style="text-align:center">Popolno — nič ne manjka</div>';
   if(a.podvprasanje)h+='<div class="rbox"><b>Podvprašanje za naslednjič:</b> '+esc(a.podvprasanje)+'</div>';
+  if(cur&&cur.answer)h+='<div class="rbox"><b>Vzorčni odgovor za 10:</b><div style="margin-top:6px;white-space:pre-wrap">'+esc(cur.answer)+'</div></div>';
   if(Array.isArray(a.merila)&&a.merila.length)h+='<div class="rbox"><b>Po merilih:</b><ul>'+a.merila.map(m=>'<li>'+(m.ok?'✓ ':'✗ ')+esc(m.merilo)+'</li>').join('')+'</ul>'+
     '<span class="muted">'+(S.usedHintAtGrade?'z namigom':'samostojno')+'</span></div>';
   return h;}
@@ -532,10 +548,11 @@ async function micToggle(){
 /* ---------- AI klic (neposredno na Anthropic API, lasten API ključ) ---------- */
 function gradingPrompt(c,answer,hint){return 'Si strog, a pošten izpraševalec na ustnem izpitu (FE, elektrotehnika). Ocenjuj SAMO po spodnjih merilih in učni opori, ne po lastnem okusu.\n'+
   'PREDMET: '+c.subject+'\nVIR: '+(c.pdfRef||'')+'\nVPRAŠANJE: '+c.question+'\nUČNA OPORA (izrezek): '+(c.excerptText||'(samo slika, ni besedila)')+
+  (c.answer?'\nVZORČNI ODGOVOR ZA 10: '+c.answer:'')+(c.explanation?'\nRAZLAGA: '+c.explanation:'')+
   '\nPOTRJENA MERILA:\n'+(c.criteria||[]).map((m,i)=>(i+1)+'. '+m).join('\n')+
   '\n\nODGOVOR ŠTUDENTA (prepis govora ali tipkano; napake prepisa ne štej): "'+answer+'"\nNamig uporabljen: '+(hint?'DA':'NE')+
-  '\n\nVrni SAMO veljaven JSON brez ograd in brez besedila okrog:\n{"ocena":<celo število 1-10>,"drzi":"<kaj v odgovoru drži, 1-2 povedi>","manjka":"<ENA najpomembnejša konkretna vrzel, zapisana tako, kot bi jo moral povedati; prazen niz če je ocena 10>","podvprasanje":"<eno kratko podvprašanje za naslednji poskus; prazen niz če ni potrebno>","merila":[{"merilo":"<besedilo merila>","ok":true|false}]}\n'+
-  'V "merila" vrni vsa potrjena merila po vrsti. Piši slovensko. Formule piši v LaTeX med \\\\( in \\\\) s PODVOJENIMI poševnicami. Brez splošnih nasvetov.';}
+  '\n\nVrni SAMO veljaven JSON brez ograd in brez besedila okrog:\n{"ocena":<celo število 1-10>,"drzi":"<kaj v odgovoru drži, 1-2 povedi>","manjka":"<VSE manjkajoče ali napačne točke iz meril, vsaka zapisana tako, kot bi jo moral povedati; prazen niz če je ocena 10>","podvprasanje":"<eno kratko podvprašanje za naslednji poskus; prazen niz če ni potrebno>","merila":[{"merilo":"<besedilo merila>","ok":true|false}]}\n'+
+  'Oceno 10 daj samo, če odgovor vsebuje VSA merila; za vsako manjkajoče ali napačno merilo oceno sorazmerno znižaj. V "merila" vrni vsa potrjena merila po vrsti. Piši slovensko. Formule piši v LaTeX med \\\\( in \\\\) s PODVOJENIMI poševnicami. Brez splošnih nasvetov.';}
 function safeParse(t){if(!t)return null;let s=String(t).trim();const a=s.indexOf('{'),b=s.lastIndexOf('}');if(a>=0&&b>a)s=s.slice(a,b+1);
   try{return JSON.parse(s);}catch(e){}
   try{return JSON.parse(s.replace(/\\(?!["\\\/bfnrtu])/g,'\\\\'));}catch(e){}
