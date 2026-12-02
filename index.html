@@ -464,7 +464,7 @@ function renderMenu(){
 
 /* ---------- vprašanje ---------- */
 function openQ(c){if(!c)return;cur=c;
-  S={t0:Date.now(),phase:(!c.lastAttemptAt&&hasSupport(c))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false,pad:false,strokes:[],padH:420,padW:0,eraser:false,img:null};
+  S={t0:Date.now(),phase:(!c.lastAttemptAt&&hasSupport(c))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false,pad:false,strokes:[],padH:420,padW:0,eraser:false,imgs:[]};
   view='study';render();window.scrollTo(0,0);}
 function hasSupport(c){return !!(c.explanation||c.answer||c.excerptText||c.excerptImageUrl);}
 function texBlock(x){x=String(x);return /\\\(|\\\[|\$/.test(x)?esc(x):'\\['+esc(x)+'\\]';}
@@ -502,11 +502,11 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
     '<div class="sol'+(S.solOpen?' show':'')+'">'+excerptHtml(c)+'</div>'+
     '<div class="sep"><span>ocenjevanje</span></div>'+
     '<div class="inrow"><button class="mic'+(S.live?' live':'')+'" id="mic"'+(dictCap?'':' disabled')+'>'+MIC+'<span>'+(S.live?'ustavi':'govori')+'</span></button>'+
-    '<textarea id="ta" placeholder="Govori ali tipkaj odgovor. Lahko ga tudi napišeš s pisalom ali prilepiš kot sliko.">'+esc(S.text)+'</textarea></div>'+
+    '<textarea id="ta" placeholder="Govori ali tipkaj odgovor. Lahko ga tudi napišeš s pisalom, slikaš ali prilepiš kot sliko.">'+esc(S.text)+'</textarea></div>'+
     '<div class="micst" id="micst">'+(dictCap?'':'Narekovanje v tem brskalniku ni podprto — tipkaj, piši s pisalom ali prilepi sliko.')+'</div>'+
-    '<div class="ansbtns"><button id="padb"'+(S.pad?' class="on"':'')+'>'+(S.pad?'Skrij pisanje':'Piši s pisalom')+'</button><button id="pasteb">Prilepi sliko</button></div>'+
+    '<div class="ansbtns"><button id="padb"'+(S.pad?' class="on"':'')+'>'+(S.pad?'Skrij pisanje':'Piši s pisalom')+'</button><button id="camb">Slikaj</button><button id="pasteb">Prilepi sliko</button><input type="file" accept="image/*" capture="environment" id="camin" hidden></div>'+
     (S.pad?'<div class="padwrap"><canvas id="pad"></canvas><div class="padtools"><button id="pundo">Razveljavi</button><button id="perase"'+(S.eraser?' class="on"':'')+'>Radirka</button><button id="pmore">Več prostora</button><button id="pclear">Počisti</button></div></div>':'')+
-    (S.img?'<div class="ansimg"><img src="'+S.img+'" alt="Prilepljena slika odgovora"><button id="imgx">Odstrani sliko</button></div>':'')+
+    S.imgs.map((u,i)=>'<div class="ansimg"><img src="'+u+'" alt="Slika odgovora '+(i+1)+'"><button class="imgx" data-i="'+i+'">Odstrani sliko '+(S.imgs.length>1?(i+1):'')+'</button></div>').join('')+
     '<button class="grade" id="grade"'+(S.busy?' disabled':'')+'>'+(S.busy?'Ocenjujem…':(S.res&&!S.res.ok?'Poskusi znova z AI':'Oceni z AI'))+'</button><div id="res">'+resHtml()+'</div>';
   if(ks.length){const on=Object.keys(S.checked).filter(k=>S.checked[k]).length;
     h+='<div class="kbox"><div class="lab">Odkljukaj, kar si <b>zares</b> povedal na glas:</div><div class="chips">'+
@@ -524,7 +524,8 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
   document.querySelectorAll('.rnum').forEach(b=>b.onclick=()=>selfGrade(+b.dataset.o));
   $('grade').onclick=gradeAI;if(dictCap)$('mic').onclick=micToggle;
   $('padb').onclick=()=>{S.pad=!S.pad;render();};$('pasteb').onclick=pasteFromClipboard;
-  if($('imgx'))$('imgx').onclick=()=>{S.img=null;render();};
+  $('camb').onclick=()=>$('camin').click();$('camin').onchange=ev=>{const f=ev.target.files&&ev.target.files[0];if(f)setAnswerImage(f,'Slika odgovora je dodana.');};
+  document.querySelectorAll('.imgx').forEach(b=>b.onclick=()=>{S.imgs.splice(+b.dataset.i,1);render();});
   if(S.pad){initPad();$('pundo').onclick=()=>{S.strokes.pop();render();};$('perase').onclick=()=>{S.eraser=!S.eraser;render();};
     $('pmore').onclick=()=>{S.padH+=300;render();};$('pclear').onclick=()=>{S.strokes=[];S.eraser=false;render();};}
   $('star').onclick=async()=>{c.star=!c.star;try{await db.doc('cards/'+c.id).update({star:c.star});}catch(e){}render();};
@@ -567,7 +568,7 @@ function gradingPrompt(c,answer,hint,nimg){return 'Si strog, a pošten izprašev
   'PREDMET: '+c.subject+'\nVIR: '+(c.pdfRef||'')+'\nVPRAŠANJE: '+c.question+'\nUČNA OPORA (izrezek): '+(c.excerptText||'(samo slika, ni besedila)')+
   (c.answer?'\nVZORČNI ODGOVOR ZA 10: '+c.answer:'')+(c.explanation?'\nRAZLAGA: '+c.explanation:'')+
   '\nPOTRJENA MERILA:\n'+(c.criteria||[]).map((m,i)=>(i+1)+'. '+m).join('\n')+
-  '\n\nODGOVOR ŠTUDENTA'+(nimg?(' je na priloženi sliki (rokopis s pisalom ali prilepljena slika)'+(answer?', dodatno besedilo: "'+answer+'"':'')+'. Preberi ga s slike; česar ni mogoče prebrati, ne ugibaj in ne štej v prid.'):(' (prepis govora ali tipkano; napake prepisa ne štej): "'+answer+'"'))+'\nNamig uporabljen: '+(hint?'DA':'NE')+
+  '\n\nODGOVOR ŠTUDENTA'+(nimg?(' je na priloženi sliki (rokopis s pisalom, fotografija lista ali prilepljena slika)'+(answer?', dodatno besedilo: "'+answer+'"':'')+'. Preberi ga s slike; česar ni mogoče prebrati, ne ugibaj in ne štej v prid.'):(' (prepis govora ali tipkano; napake prepisa ne štej): "'+answer+'"'))+'\nNamig uporabljen: '+(hint?'DA':'NE')+
   '\n\nVrni SAMO veljaven JSON brez ograd in brez besedila okrog:\n{"ocena":<celo število 1-10>,"drzi":"<kaj v odgovoru drži, 1-2 povedi>","manjka":"<VSE manjkajoče ali napačne točke iz meril, vsaka zapisana tako, kot bi jo moral povedati; prazen niz če je ocena 10>","podvprasanje":"<eno kratko podvprašanje za naslednji poskus; prazen niz če ni potrebno>","merila":[{"merilo":"<besedilo merila>","ok":true|false}]}\n'+
   'Oceno 10 daj samo, če odgovor vsebuje VSA merila; za vsako manjkajoče ali napačno merilo oceno sorazmerno znižaj. V "merila" vrni vsa potrjena merila po vrsti. Piši slovensko. Formule piši v LaTeX med \\\\( in \\\\) s PODVOJENIMI poševnicami. Brez splošnih nasvetov.';}
 function safeParse(t){if(!t)return null;let s=String(t).trim();const a=s.indexOf('{'),b=s.lastIndexOf('}');if(a>=0&&b>a)s=s.slice(a,b+1);
@@ -655,7 +656,7 @@ async function applyScore(c,score,hint){const s=schedule(c,score,hint);
   if(queue&&s.again&&!S.requeued){S.requeued=true;queue.splice(Math.min(qPos+1+s.again,queue.length),0,c);}
 }
 async function gradeAI(){const c=cur;const ans=(S.text||'').trim();
-  const pd=padDataUrl();const imgs=[];if(pd)imgs.push(pd);if(S.img)imgs.push(S.img);
+  const pd=padDataUrl();const imgs=(pd?[pd]:[]).concat(S.imgs||[]);
   if(!ans&&!imgs.length){toast('Najprej povej, napiši ali prilepi odgovor.');return;}
   if(S.busy)return;
   const hint=!!S.usedHint;S.usedHintAtGrade=hint;
@@ -792,7 +793,8 @@ function initPad(){const cv=$('pad');if(!cv)return;const dpr=Math.min(2,window.d
 function padDataUrl(){if(!S||!S.strokes||!S.strokes.some(s=>!s.e))return null;
   const w=S.padW||800,h=S.padH||420,k=Math.min(2,1600/w),cv=document.createElement('canvas');cv.width=Math.round(w*k);cv.height=Math.round(h*k);
   const ctx=cv.getContext('2d');ctx.scale(k,k);padDraw(ctx,w,h,S.strokes);return cv.toDataURL('image/jpeg',.85);}
-async function setAnswerImage(file){try{const u=await imageToDataUrl(file,1600);if(view!=='study'||!S)return;S.img=u;render();toast('Slika odgovora je prilepljena.');}
+async function setAnswerImage(file,msg){try{const u=await imageToDataUrl(file,1600);if(view!=='study'||!S)return;
+    if(S.imgs.length>=3){toast('Največ 3 slike na odgovor. Eno najprej odstrani.');return;}S.imgs.push(u);render();toast(msg||'Slika odgovora je prilepljena.');}
   catch(e){toast('Slike ni bilo mogoče prebrati.');}}
 async function pasteFromClipboard(){
   if(!navigator.clipboard||!navigator.clipboard.read){toast('Dolgo pritisni v polje za odgovor in izberi Prilepi.');return;}
