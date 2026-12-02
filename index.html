@@ -464,7 +464,7 @@ function renderMenu(){
 
 /* ---------- vprašanje ---------- */
 function openQ(c){if(!c)return;cur=c;
-  S={t0:Date.now(),phase:(!c.lastAttemptAt&&hasSupport(c))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false,pad:false,strokes:[],padH:420,padW:0,eraser:false,imgs:[]};
+  S={t0:Date.now(),phase:(!c.lastAttemptAt&&hasSupport(c))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false,pad:false,strokes:[],padH:420,padW:0,eraser:false,imgs:[],more:false};
   view='study';render();window.scrollTo(0,0);}
 function hasSupport(c){return !!(c.explanation||c.answer||c.excerptText||c.excerptImageUrl);}
 function texBlock(x){x=String(x);return /\\\(|\\\[|\$/.test(x)?esc(x):'\\['+esc(x)+'\\]';}
@@ -473,14 +473,19 @@ function excerptHtml(c,withAnswer){
   const lab=t=>'<div class="sghint" style="margin-top:11px">'+t+'</div>';
   const f=Array.isArray(c.formulas)?c.formulas.filter(Boolean):[];
   const ks=Array.isArray(c.criteria)?c.criteria.filter(Boolean):[];
+  // Na kartici so samo točke, ki jih je treba povedati za 10 (in formule). Razlago da mentor v klepetu; tu je na voljo pod »Več«.
   let h='';
-  if(c.explanation)h+=lab('Razlaga')+'<div class="ansbox">'+esc(c.explanation)+'</div>';
-  if(c.excerptText)h+=lab(c.explanation?'Povzetek':'Razlaga')+'<div class="ansbox">'+esc(c.excerptText)+'</div>';
   if(withAnswer!==false&&ks.length)h+=lab('Za 10 moraš povedati')+'<div class="rbox"><ol style="margin:0;padding-left:20px">'+ks.map(k=>'<li>'+esc(k)+'</li>').join('')+'</ol></div>';
+  else if(!ks.length)h+='<div class="rbox">Ta kartica še nima točk za 10. V klepetu napiši »razloži '+esc(c.id||'kartico')+'«.</div>';
   if(f.length)h+=lab('Formule')+'<div class="ansbox">'+f.map(texBlock).join('')+'</div>';
-  if(withAnswer!==false&&c.answer)h+=lab('Vzorčni odgovor za 10')+'<div class="ansbox">'+esc(c.answer)+'</div>';
-  if(c.excerptImageUrl)h+=lab('Izrezek iz gradiva'+(c.pdfRef?' ('+esc(c.pdfRef)+')':'')+' — tapni za povečavo')+'<img class="cropimg" src="'+esc(c.excerptImageUrl)+'" alt="izrezek">';
-  if(!c.explanation&&!c.answer)h+='<div class="rbox">Ta kartica še nima celotne razlage in vzorčnega odgovora. V klepetu napiši »razloži '+esc(c.id||'kartico')+'«.</div>';
+  const more=!!(c.explanation||c.excerptText||c.answer||c.excerptImageUrl);
+  if(more)h+='<button class="hintb" id="more" style="margin-top:10px">'+(S&&S.more?'Skrij razlago in vzorčni odgovor':'Več: razlaga, vzorčni odgovor, izrezek')+'</button>';
+  if(more&&S&&S.more){
+    if(c.explanation)h+=lab('Razlaga')+'<div class="ansbox">'+esc(c.explanation)+'</div>';
+    if(c.excerptText)h+=lab(c.explanation?'Povzetek':'Razlaga')+'<div class="ansbox">'+esc(c.excerptText)+'</div>';
+    if(withAnswer!==false&&c.answer)h+=lab('Vzorčni odgovor za 10')+'<div class="ansbox">'+esc(c.answer)+'</div>';
+    if(c.excerptImageUrl)h+=lab('Izrezek iz gradiva'+(c.pdfRef?' ('+esc(c.pdfRef)+')':'')+' — tapni za povečavo')+'<img class="cropimg" src="'+esc(c.excerptImageUrl)+'" alt="izrezek">';
+  }
   return h;}
 function renderStudy(){const c=cur,col=colOf(c.subject);
   document.documentElement.style.setProperty('--ac',col[0]);document.documentElement.style.setProperty('--acbg',col[1]);
@@ -490,15 +495,15 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
     '<div class="dayline"><div class="dl-bar"><i style="width:'+fr+'%"></i></div><div class="dl-txt">'+done+'/'+goal+(due.length?' · še '+due.length:'')+'</div></div>';
   if(S.phase==='read'){
     h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+' · novo'+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
-      '<div class="qt">'+esc(c.question)+'</div><div class="speak" style="margin-top:6px">Najprej preberi razlago, točke za 10 in vzorčni odgovor. Ko jih skriješ, odgovarjaš iz glave.</div></div>'+excerptHtml(c)+
+      '<div class="qt">'+esc(c.question)+'</div><div class="speak" style="margin-top:6px">Preberi točke, ki jih moraš povedati za 10. Razlago s skicami dobiš v ChatGPT (napiši »razloži kartice«). Ko točke skriješ, odgovarjaš iz glave.</div></div>'+excerptHtml(c)+
       '<div style="height:10px"></div><button class="grade" id="hide">Prebral sem — skrij in vprašaj</button>';
-    $('app').innerHTML=h;wireBack();wireImgs();$('hide').onclick=()=>{S.phase='ask';render();window.scrollTo(0,0);};typeset($('app'));return;}
+    $('app').innerHTML=h;wireBack();wireImgs();$('hide').onclick=()=>{S.phase='ask';S.more=false;render();window.scrollTo(0,0);};if($('more'))$('more').onclick=()=>{S.more=!S.more;render();};typeset($('app'));return;}
   const ks=Array.isArray(c.criteria)?c.criteria:[];
   h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
     '<div class="qt">'+esc(c.question)+'</div><div class="speak">Najprej povej odgovor <b>na glas</b> — nato preveri spodaj.</div></div>';
   if(ks.length)h+='<button class="hintb" id="hint">'+(S.hint?'Skrij namig':'Namig — ključne točke')+'</button>'+
     (S.hint?'<div class="kbox"><div class="chips">'+ks.map(k=>'<span class="kchip">'+esc(k)+'</span>').join('')+'</div></div>':'');
-  h+='<button class="solbtn'+(S.solOpen?' open':'')+'" id="sol">'+(S.solOpen?'Skrij razlago in odgovor':'Pokaži razlago in odgovor')+'</button>'+
+  h+='<button class="solbtn'+(S.solOpen?' open':'')+'" id="sol">'+(S.solOpen?'Skrij točke za 10':'Pokaži točke za 10')+'</button>'+
     '<div class="sol'+(S.solOpen?' show':'')+'">'+excerptHtml(c)+'</div>'+
     '<div class="sep"><span>ocenjevanje</span></div>'+
     '<div class="inrow"><button class="mic'+(S.live?' live':'')+'" id="mic"'+(dictCap?'':' disabled')+'>'+MIC+'<span>'+(S.live?'ustavi':'govori')+'</span></button>'+
@@ -520,6 +525,7 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
   const ta=$('ta');ta.oninput=()=>{S.text=ta.value;};
   if($('hint'))$('hint').onclick=()=>{S.hint=!S.hint;if(!S.graded)S.usedHint=true;render();};
   $('sol').onclick=()=>{S.solOpen=!S.solOpen;if(S.solOpen&&!S.graded)S.usedHint=true;render();};
+  if($('more'))$('more').onclick=()=>{S.more=!S.more;render();};
   document.querySelectorAll('.kchip.tog').forEach(k=>k.onclick=()=>{S.checked[k.dataset.i]=!S.checked[k.dataset.i];render();});
   document.querySelectorAll('.rnum').forEach(b=>b.onclick=()=>selfGrade(+b.dataset.o));
   $('grade').onclick=gradeAI;if(dictCap)$('mic').onclick=micToggle;
@@ -547,7 +553,6 @@ function resHtml(){const r=S.res;if(!r)return '';
   if(a.manjka)h+='<div class="rbox plus"><b>Za 10 bi moral povedati še:</b><div style="margin-top:6px">'+esc(a.manjka)+'</div></div>';
   else h+='<div class="rbox" style="text-align:center">Popolno — nič ne manjka</div>';
   if(a.podvprasanje)h+='<div class="rbox"><b>Podvprašanje za naslednjič:</b> '+esc(a.podvprasanje)+'</div>';
-  if(cur&&cur.answer)h+='<div class="rbox"><b>Vzorčni odgovor za 10:</b><div style="margin-top:6px;white-space:pre-wrap">'+esc(cur.answer)+'</div></div>';
   if(Array.isArray(a.merila)&&a.merila.length)h+='<div class="rbox"><b>Po merilih:</b><ul>'+a.merila.map(m=>'<li>'+(m.ok?'✓ ':'✗ ')+esc(m.merilo)+'</li>').join('')+'</ul>'+
     '<span class="muted">'+(S.usedHintAtGrade?'z namigom':'samostojno')+'</span></div>';
   return h;}
