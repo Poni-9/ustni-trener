@@ -402,6 +402,7 @@ function render(){
   if(view==='uvoz')return renderUvoz();
   if(view==='test')return renderTest();
   if(view==='nastavitve')return renderNastavitve();
+  if(view==='listen')return renderListen();
 }
 function backBar(t){return '<div class="top"><button id="back">← seznam</button><div class="hd-t" style="margin-left:4px">'+esc(t)+'</div></div>';}
 function wireBack(){$('back').onclick=()=>{view='menu';render();window.scrollTo(0,0);};}
@@ -420,6 +421,7 @@ function renderMenu(){
     '<div class="sync" id="sync"></div>'+
     '<div class="setp'+(panelOpen?' show':'')+'"><button id="pPov">Povzetek</button><button id="pUvoz">Uvoz</button><button id="pTest">Preizkus AI</button><button id="pSet">Nastavitve</button><button id="pAll">'+(browseAll?'Samo današnji izbor':'Vsa vprašanja')+'</button></div>'+
     '<button class="rand" id="start"'+(due.length?'':' disabled')+'>'+(inProg?'Nadaljuj':'Začni učenje')+(due.length?' — '+due.length+' za danes':'')+'</button>'+
+    '<button class="rand" id="listen" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">Poslušaj — prostoročno ponavljanje</button>'+
     (browseAll?'<div class="filts"><button data-f="all">Vse</button><button data-f="due">Zapadle</button><button data-f="weak">Slabe</button><button data-f="star">Označene</button></div>':'');
   const t=today();let any=false;
   // Privzeto: IZKLJUČNO današnji izbor (v vrstnem redu, ki ga je določil ChatGPT). Vsa vprašanja samo na zahtevo (Več → Vsa vprašanja).
@@ -446,6 +448,7 @@ function renderMenu(){
   syncBadge();
   $('pPov').onclick=()=>{view='povzetek';render();};$('pUvoz').onclick=()=>{view='uvoz';render();};$('pTest').onclick=()=>{view='test';render();};$('pSet').onclick=()=>{view='nastavitve';render();};
   $('start').onclick=()=>{if(!(queue&&qPos<queue.length)){queue=dueList();qPos=0;}if(queue.length)openQ(queue[qPos]);};
+  $('listen').onclick=()=>openListen();
   if(!due.length)$('start').disabled=true;
   typeset($('app'));
 }
@@ -856,6 +859,112 @@ async function runTest(){const btn=$('run');btn.disabled=true;
   if(ok)$('tout').insertAdjacentHTML('beforeend','<div class="rbox'+(out[0].ai.ocena>out[1].ai.ocena?'':' plus')+'">'+
     (out[0].ai.ocena>=8&&out[1].ai.ocena<=4?'Ocenjevanje deluje: pravilen odgovor je dobil visoko, napačen nizko oceno.':'Klica sta uspela, a oceni nista jasno ločeni — preveri izpis zgoraj.')+'</div>');
   btn.disabled=false;btn.textContent='Zaženi znova';}
+
+/* ---------- poslušanje: prostoročno ponavljanje ----------
+   Vprašanje prebere na glas → premor, v katerem odgovoriš na glas → prebere ključne točke (merila) in po želji razlago.
+   Ocen in urnika ponovitev NE spreminja (to ostane za pravi poskus z AI oceno); kartico lahko samo označiš z ★. */
+const LS_LISTEN='ustniTrener.listen';
+let L=null;
+function listenCfg(){const d={pause:10,rate:1,src:'weak',full:false};try{return Object.assign(d,JSON.parse(localStorage.getItem(LS_LISTEN)||'{}'));}catch(e){return d;}}
+function slVoice(){let vs=[];try{vs=speechSynthesis.getVoices()||[];}catch(e){}
+  return vs.find(v=>/^sl/i.test(v.lang))||null;}
+function listenPool(src){
+  if(src==='today')return planCards();
+  const seen=cards.filter(c=>!c.archived&&c.lastAttemptAt).sort((a,b)=>(a.lastScore==null?99:a.lastScore)-(b.lastScore==null?99:b.lastScore)||a.id.localeCompare(b.id));
+  if(src==='weak')return seen.filter(c=>c.star||c.unfinished||(c.lastScore!=null&&c.lastScore<=7));
+  return seen;}
+// Besedilo za branje na glas: simbole in preproste LaTeX zapise pretvori v besede.
+function speechText(x){let s=String(x==null?'':x);
+  s=s.replace(/\$\$?|\\\(|\\\)|\\\[|\\\]/g,' ');
+  s=s.replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g,' $1 ulomljeno z $2 ').replace(/\\sqrt\s*\{([^{}]*)\}/g,' koren iz $1 ');
+  const W={int:'integral',iint:'dvojni integral',iiint:'trojni integral',oint:'krožni integral',sum:'vsota',prod:'produkt',partial:'parcialno',nabla:'nabla',infty:'neskončno',
+    cdot:'krat',times:'krat',leq:'manjše ali enako',le:'manjše ali enako',geq:'večje ali enako',ge:'večje ali enako',neq:'ni enako',approx:'približno',to:'gre proti',
+    rightarrow:'sledi',Rightarrow:'sledi',iff:'natanko tedaj ko',Leftrightarrow:'natanko tedaj ko','in':'je element',lim:'limita',sin:'sinus',cos:'kosinus',tan:'tangens',ln:'naravni logaritem',log:'logaritem',
+    alpha:'alfa',beta:'beta',gamma:'gama',delta:'delta',Delta:'delta',epsilon:'epsilon',varepsilon:'epsilon',theta:'theta',lambda:'lambda',mu:'mi',pi:'pi',rho:'ro',sigma:'sigma',Sigma:'sigma',
+    tau:'tau',phi:'fi',varphi:'fi',Phi:'fi',omega:'omega',Omega:'omega',vec:'vektor',pm:'plus minus'};
+  s=s.replace(/\\([a-zA-Z]+)|\\[,;! ]/g,(m,w)=>w&&W[w]!=null?' '+W[w]+' ':' ');
+  s=s.replace(/⁻¹/g,' na minus ena ');
+  const U={'≤':'manjše ali enako','≥':'večje ali enako','≠':'ni enako','≈':'približno','→':'gre proti','⇒':'sledi','⇔':'natanko tedaj ko','∞':'neskončno','∫':'integral','∬':'dvojni integral',
+    '∭':'trojni integral','∮':'krožni integral','∑':'vsota','∏':'produkt','√':'koren iz','·':'krat','×':'krat','∈':'je element','∂':'parcialno','∇':'nabla','Δ':'delta','‖':'norma','±':'plus minus',
+    '°':'stopinj','²':'na kvadrat','³':'na tretjo','α':'alfa','β':'beta','γ':'gama','δ':'delta','ε':'epsilon','θ':'theta','λ':'lambda','μ':'mi','π':'pi','ρ':'ro','σ':'sigma','τ':'tau',
+    'φ':'fi','ω':'omega','Ω':'omega','Σ':'sigma','Φ':'fi','₀':'nič','₁':'ena','₂':'dve','₃':'tri','₄':'štiri','₅':'pet','₆':'šest','₇':'sedem','₈':'osem','₉':'devet','ᵢ':'i','ⱼ':'j','ₙ':'n','ₖ':'k'};
+  s=s.replace(/[≤≥≠≈→⇒⇔∞∫∬∭∮∑∏√·×∈∂∇Δ‖±°²³αβγδεθλμπρστφωΩΣΦ₀-₉ᵢⱼₙₖ]/g,m=>' '+(U[m]||'')+' ');
+  s=s.replace(/\^\{?([^\s{}]+)\}?/g,' na $1 ').replace(/_\{?([^\s{}]+)\}?/g,' $1 ').replace(/[{}|]/g,' ')
+    .replace(/<=/g,' manjše ali enako ').replace(/>=/g,' večje ali enako ').replace(/=/g,' je enako ').replace(/\+/g,' plus ').replace(/</g,' manjše od ').replace(/>/g,' večje od ');
+  return s.replace(/\s+/g,' ').trim();}
+function stopListen(){if(!L)return;L.run++;L.playing=false;clearTimeout(L.timer);clearInterval(L.tick);
+  try{speechSynthesis.cancel();}catch(e){}
+  if(L.lock){try{L.lock.release();}catch(e){}L.lock=null;}}
+function sayAll(text,run,done){const parts=String(text).match(/[^.!?;:]+[.!?;:]?/g)||[];let k=0;
+  const next=()=>{if(!L||L.run!==run)return;
+    let p='';while(k<parts.length&&!p)p=parts[k++].trim();
+    if(!p){done();return;}
+    let fired=false;const go=()=>{if(fired)return;fired=true;next();};
+    try{const u=new SpeechSynthesisUtterance(p);u.lang='sl-SI';const v=slVoice();if(v)u.voice=v;u.rate=L.cfg.rate;u.onend=go;u.onerror=go;speechSynthesis.speak(u);}
+    catch(e){go();}};
+  next();}
+function listenStep(phase){if(!L)return;const run=L.run,c=L.pool[L.i];
+  if(!c){L.playing=false;L.phase='end';if(L.lock){try{L.lock.release();}catch(e){}L.lock=null;}renderListen();return;}
+  L.phase=phase;if(phase==='wait')L.left=L.cfg.pause;renderListen();
+  if(phase==='q'){sayAll('Vprašanje. '+speechText(c.question),run,()=>listenStep('wait'));}
+  else if(phase==='wait'){L.left=L.cfg.pause;clearInterval(L.tick);
+    L.tick=setInterval(()=>{if(!L||L.run!==run)return;L.left--;const e=$('lcount');if(e)e.textContent=L.left;
+      if(L.left<=0){clearInterval(L.tick);listenStep('a');}},1000);}
+  else if(phase==='a'){const ks=Array.isArray(c.criteria)?c.criteria:[];const ord=['Prvič','Drugič','Tretjič','Četrtič','Petič','Šestič','Sedmič','Osmič'];
+    let t=ks.length?('Ključne točke. '+ks.map((k,i)=>(ord[i]||'Naprej')+', '+speechText(k)).join('. ')+'.'):'';
+    if((L.cfg.full||!ks.length)&&c.excerptText)t+=' Razlaga. '+speechText(c.excerptText);
+    if(!t.trim())t='Ta kartica nima zapisanega odgovora.';
+    sayAll(t,run,()=>{L.timer=setTimeout(()=>{if(!L||L.run!==run)return;L.i++;listenStep('q');},1800);});}
+}
+async function listenPlay(){if(!L||!L.pool.length)return;
+  if(L.playing){stopListen();L.phase='idle';renderListen();return;}
+  if(!window.speechSynthesis){toast('Ta brskalnik ne podpira branja na glas.');return;}
+  L.run++;L.playing=true;if(L.i>=L.pool.length||L.phase==='end')L.i=0;
+  try{if(navigator.wakeLock&&!L.lock)L.lock=await navigator.wakeLock.request('screen');}catch(e){}
+  listenStep('q');}
+function listenGo(d){if(!L||!L.pool.length)return;const was=L.playing;stopListen();
+  L.i=Math.max(0,Math.min(L.pool.length-1,(L.phase==='end'?L.pool.length-1:L.i)+d));L.phase='idle';
+  if(was){L.run++;L.playing=true;listenStep('q');}else renderListen();}
+function openListen(){const cfg=listenCfg();let pool=listenPool(cfg.src);
+  if(!pool.length){for(const s of ['weak','seen','today']){const p=listenPool(s);if(p.length){cfg.src=s;pool=p;break;}}}
+  L={cfg,pool,i:0,phase:'idle',playing:false,run:0,left:0,timer:null,tick:null,lock:null};
+  view='listen';render();window.scrollTo(0,0);}
+function renderListen(){if(!L){view='menu';return renderMenu();}
+  const cfg=L.cfg,c=L.pool[L.i],tts=!!window.speechSynthesis,v=tts&&slVoice();
+  const opt=(val,cur,lab)=>'<option value="'+val+'"'+(String(val)===String(cur)?' selected':'')+'>'+lab+'</option>';
+  const sel='style="flex:1 1 30%;min-width:0;padding:10px 6px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font-size:.85rem"';
+  let h='<div class="top"><button id="back">← seznam</button><div class="hd-t" style="margin-left:4px">Poslušaj</div></div>'+
+    '<div class="panel"><div class="muted">Slišiš vprašanje, v premoru <b>odgovoriš na glas</b>, nato slišiš ključne točke. Za hojo, kolo ali pot na faks. Ocen in ponovitev ne spreminja; kartico, ki je ne znaš, označi z ★.</div>'+
+    '<div style="display:flex;gap:7px;margin-top:10px">'+
+    '<select id="lsrc" '+sel+'>'+opt('weak',cfg.src,'Slabe in ★')+opt('seen',cfg.src,'Vse že videne')+opt('today',cfg.src,'Današnji izbor')+'</select>'+
+    '<select id="lpause" '+sel+'>'+[5,10,20,30].map(n=>opt(n,cfg.pause,'premor '+n+' s')).join('')+'</select>'+
+    '<select id="lrate" '+sel+'>'+[[0.8,'počasi'],[1,'običajno'],[1.2,'hitreje']].map(r=>opt(r[0],cfg.rate,r[1])).join('')+'</select></div>'+
+    '<label class="muted" style="display:block;margin-top:9px"><input type="checkbox" id="lfull"'+(cfg.full?' checked':'')+'> preberi tudi celo razlago</label>'+
+    (!tts?'<div class="err" style="margin-top:9px">Ta brskalnik ne podpira branja na glas. Odpri aplikacijo v Chromu.</div>':
+      (!v?'<div class="muted" style="margin-top:9px">Slovenski glas na tej napravi ni najden. Če branje zveni narobe, v nastavitvah naprave pri »Besedilo v govor« namesti slovenščino.</div>':''))+'</div>';
+  if(!L.pool.length)h+='<div class="rbox">V tem izboru še ni kartic. Izberi drug vir zgoraj.</div>';
+  else if(L.phase==='end')h+='<div class="qcard"><div class="qt">Konec kroga — '+L.pool.length+' '+(L.pool.length===1?'kartica':'kartic')+'.</div></div><button class="grade" id="lplay">Še en krog</button>';
+  else{const ks=Array.isArray(c.criteria)?c.criteria:[];
+    const lab=L.phase==='q'?'Berem vprašanje…':L.phase==='wait'?('Odgovori na glas · <b id="lcount">'+L.left+'</b> s'):L.phase==='a'?'Ključne točke':'Pripravljeno';
+    h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+' · '+(L.i+1)+'/'+L.pool.length+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
+      '<div class="qt">'+esc(c.question)+'</div><div class="speak" style="margin-top:8px">'+lab+'</div></div>'+
+      (L.phase==='a'&&ks.length?'<div class="kbox"><div class="chips">'+ks.map(k=>'<span class="kchip">'+esc(k)+'</span>').join('')+'</div></div>':'')+
+      '<button class="grade" id="lplay">'+(L.playing?'Ustavi':'Predvajaj')+'</button>'+
+      '<div class="acts"><button id="lprev">← Nazaj</button><button id="lnext">Naprej →</button></div>'+
+      '<button class="star2'+(c.star?' on':'')+'" id="lstar">'+(c.star?'★ označeno (ne znam)':'☆ ne znam — označi')+'</button>';}
+  $('app').innerHTML=h;
+  $('back').onclick=()=>{stopListen();L=null;view='menu';render();window.scrollTo(0,0);};
+  const save=()=>{localStorage.setItem(LS_LISTEN,JSON.stringify(cfg));};
+  $('lsrc').onchange=e=>{stopListen();cfg.src=e.target.value;save();L.pool=listenPool(cfg.src);L.i=0;L.phase='idle';renderListen();};
+  $('lpause').onchange=e=>{cfg.pause=Number(e.target.value)||10;save();};
+  $('lrate').onchange=e=>{cfg.rate=Number(e.target.value)||1;save();};
+  $('lfull').onchange=e=>{cfg.full=!!e.target.checked;save();};
+  if($('lplay'))$('lplay').onclick=listenPlay;
+  if($('lprev'))$('lprev').onclick=()=>listenGo(-1);
+  if($('lnext'))$('lnext').onclick=()=>listenGo(1);
+  if($('lstar'))$('lstar').onclick=async()=>{c.star=!c.star;try{await db.doc('cards/'+c.id).update({star:c.star});}catch(e){}renderListen();};
+  typeset($('app'));
+}
 
 init();
 })();
