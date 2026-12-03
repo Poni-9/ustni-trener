@@ -393,14 +393,6 @@ function planCards(){const p=todayPlan();if(!p)return [];return (p.ids||[]).map(
 function answeredToday(id){const t=today();return attempts.some(a=>a.conceptId===id&&a.date===t&&scoreOf(a)!=null&&a.kind!=='own');}
 // Za danes: samo vprašanja iz izbora, ki ga je določil ChatGPT, in ki danes še niso ocenjena.
 function dueList(){if(todayPlan())return planCards().filter(c=>!answeredToday(c.id)||c.unfinished);return [];}
-function allDueList(){const t=today();
-  const d=cards.filter(c=>c.unfinished===true||(c.dueDate&&c.dueDate<=t));
-  d.sort((a,b)=>{if(!!a.unfinished!==!!b.unfinished)return a.unfinished?-1:1;
-    if(!!a.star!==!!b.star)return a.star?-1:1;
-    const ra=a.lastScore==null?99:a.lastScore,rb=b.lastScore==null?99:b.lastScore;
-    if((a.dueDate||'')!==(b.dueDate||''))return (a.dueDate||'').localeCompare(b.dueDate||'');
-    return ra-rb;});
-  return d;}
 function doneToday(){const ids=new Set(planCards().map(c=>c.id));return planCards().filter(c=>answeredToday(c.id)&&!c.unfinished).length;}
 function streak(){const set=new Set(attempts.map(a=>a.date));let n=0,d=today();
   if(!set.has(d))d=addDays(d,-1);while(set.has(d)){n++;d=addDays(d,-1);}return n;}
@@ -535,7 +527,7 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
   document.querySelectorAll('.imgx').forEach(b=>b.onclick=()=>{S.imgs.splice(+b.dataset.i,1);render();});
   wireAnsPaste();
   if(S.pad){initPad();$('pundo').onclick=()=>{S.strokes.pop();render();};$('perase').onclick=()=>{S.eraser=!S.eraser;render();};
-    $('pmore').onclick=()=>{S.padH+=300;render();};$('pclear').onclick=()=>{S.strokes=[];S.eraser=false;render();};}
+    $('pmore').onclick=()=>{if(S.padH>=PAD_MAX_H){toast('Tabla je že najvišja. Za več prostora uporabi Slikaj.');return;}S.padH=Math.min(PAD_MAX_H,S.padH+300);render();};$('pclear').onclick=()=>{S.strokes=[];S.eraser=false;render();};}
   $('star').onclick=async()=>{c.star=!c.star;try{await db.doc('cards/'+c.id).update({star:c.star});}catch(e){}render();};
   $('next').onclick=nextQ;
   typeset($('app'));
@@ -570,7 +562,7 @@ async function micToggle(){
   }catch(e){toast(e&&e.code==='not_granted'?'Mikrofon ni dovoljen — tipkaj odgovor.':'Narekovanje trenutno ni mogoče.');}
 }
 
-/* ---------- AI klic (neposredno na Anthropic API, lasten API ključ) ---------- */
+/* ---------- AI klic (neposredno iz brskalnika na Anthropic ali Gemini, lasten API ključ) ---------- */
 function gradingPrompt(c,answer,hint,nimg){return 'Si strog, a pošten izpraševalec na ustnem izpitu (FE, elektrotehnika). Ocenjuj SAMO po spodnjih merilih in učni opori, ne po lastnem okusu.\n'+
   'PREDMET: '+c.subject+'\nVIR: '+(c.pdfRef||'')+'\nVPRAŠANJE: '+c.question+'\nUČNA OPORA (izrezek): '+(c.excerptText||'(samo slika, ni besedila)')+
   (c.answer?'\nVZORČNI ODGOVOR ZA 10: '+c.answer:'')+(c.explanation?'\nRAZLAGA: '+c.explanation:'')+
@@ -598,7 +590,7 @@ async function callAnthropic(prompt,imgs){
     resp=await fetch('https://api.anthropic.com/v1/messages',{
       method:'POST',
       headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:getModel(),max_tokens:800,messages:[{role:'user',content:(imgs&&imgs.length)?imgs.map(u=>({type:'image',source:{type:'base64',media_type:duMime(u),data:duData(u)}})).concat([{type:'text',text:prompt}]):prompt}]})
+      body:JSON.stringify({model:getModel(),max_tokens:1500,messages:[{role:'user',content:(imgs&&imgs.length)?imgs.map(u=>({type:'image',source:{type:'base64',media_type:duMime(u),data:duData(u)}})).concat([{type:'text',text:prompt}]):prompt}]})
     });
   }catch(networkErr){const e=new Error('Klic do Anthropic API ni uspel (omrežje ali CORS): '+(networkErr&&networkErr.message||networkErr));e.code='error';throw e;}
   if(!resp.ok){
@@ -606,6 +598,7 @@ async function callAnthropic(prompt,imgs){
     const e=new Error('API napaka '+resp.status+(body?': '+body:''));
     e.code=resp.status===401?'not_granted':(resp.status===429?'rate_limited':'error');throw e;}
   const data=await resp.json();
+  if(data.stop_reason==='max_tokens'){const e=new Error('Odgovor modela je bil predolg in se je odrezal. Poskusi znova.');e.code='error';throw e;}
   const text=(data.content&&data.content[0]&&data.content[0].text)||'';
   return {text,modelApplied:data.model||''};
 }
@@ -626,6 +619,7 @@ async function callGemini(prompt,imgs){
     const e=new Error('API napaka '+resp.status+(body?': '+body:''));
     e.code=(resp.status===401||resp.status===403)?'not_granted':(resp.status===429?'rate_limited':'error');throw e;}
   const data=await resp.json();
+  if(data.candidates&&data.candidates[0]&&data.candidates[0].finishReason==='MAX_TOKENS'){const e=new Error('Odgovor modela je bil predolg in se je odrezal. Poskusi znova.');e.code='error';throw e;}
   const parts=data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts;
   const text=(Array.isArray(parts)?parts.map(p=>p.text||'').join(''):'')||'';
   return {text,modelApplied:model};
@@ -651,32 +645,35 @@ function schedule(c,score,hint){const t=today(),lvl=c.intervalLevel||0;let nl=lv
   else if(score>=5){nl=Math.max(lvl-1,0);due=addDays(t,1);again=4;}
   else{nl=0;due=t;again=2;}
   return {nl,due,again};}
-async function saveAttempt(c,rec){const ts=Date.now();
-  const dur=S&&S.t0?Math.min(3600,Math.round((ts-S.t0)/1000)):null;
+async function saveAttempt(c,rec,st){st=st||S;const ts=Date.now();
+  const dur=st&&st.t0?Math.min(3600,Math.round((ts-st.t0)/1000)):null;
   const a=Object.assign({conceptId:c.id,subject:c.subject,date:today(),first:!c.lastAttemptAt,timestamp:ts,durationSec:dur,device:DEVICE},rec);
-  if(S)S.t0=ts;
+  if(st)st.t0=ts;
   try{await db.doc('attempts/'+c.id+'__'+ts).set(a);attempts.push(a);}catch(e){console.error(e);toast('Poskusa ni bilo mogoče shraniti.');}
   return a;}
-async function applyScore(c,score,hint){const s=schedule(c,score,hint);
+async function applyScore(c,score,hint,st){st=st||S;const s=schedule(c,score,hint);
   const hist=(c.history||[]).concat([{date:today(),ocena:score,hint:!!hint}]).slice(-12);
   const upd={unfinished:false,intervalLevel:s.nl,dueDate:s.due,lastAttemptAt:Date.now(),lastScore:score,history:hist};
   try{await db.doc('cards/'+c.id).update(upd);Object.assign(c,upd);}catch(e){console.error(e);toast('Urnika ni bilo mogoče shraniti.');}
-  if(queue&&s.again&&!S.requeued){S.requeued=true;queue.splice(Math.min(qPos+1+s.again,queue.length),0,c);}
+  if(queue&&s.again&&st&&!st.requeued){st.requeued=true;queue.splice(Math.min(qPos+1+s.again,queue.length),0,c);}
 }
-async function gradeAI(){const c=cur;const ans=(S.text||'').trim();
-  const pd=padDataUrl();const imgs=(pd?[pd]:[]).concat(S.imgs||[]);
+// Stanje kartice (st) se zajame ob kliku: če med čakanjem na oceno odpreš drugo kartico, se poskus in ocena
+// vseeno shranita k pravi kartici (prej je plačana ocena izginila brez sledu).
+async function gradeAI(){const c=cur,st=S;const ans=(st.text||'').trim();
+  const pd=padDataUrl();const imgs=(pd?[pd]:[]).concat(st.imgs||[]);
   if(!ans&&!imgs.length){toast('Najprej povej, napiši ali prilepi odgovor.');return;}
-  if(S.busy)return;
-  const hint=!!S.usedHint;S.usedHintAtGrade=hint;
-  S.busy=true;S.res={loading:true};render();
+  if(st.busy)return;
+  const hint=!!st.usedHint;st.usedHintAtGrade=hint;
+  st.busy=true;st.res={loading:true};render();
   const res=await callGrader(c,ans,hint,imgs);
-  if(cur!==c)return;
-  S.busy=false;S.res=res;
-  await saveAttempt(c,{kind:'ai',mode:hint?'hint':'independent',inputMethod:pd?'handwriting':(imgs.length?'image':(S.voice?'voice':'text')),transcript:ans||(imgs.length?'(odgovor na sliki)':''),ownScore:S.self,
-    checked:Object.keys(S.checked).filter(k=>S.checked[k]).map(Number),ai:res.ok?res.ai:null,
-    gradingError:res.ok?null:('['+res.error.code+'] '+res.error.message)});
-  if(res.ok){const was=S.graded;S.graded=true;S.aiOk=true;if(!was)await applyScore(c,res.ai.ocena,hint);}
+  st.busy=false;st.res=res;
+  await saveAttempt(c,{kind:'ai',mode:hint?'hint':'independent',inputMethod:pd?'handwriting':(imgs.length?'image':(st.voice?'voice':'text')),transcript:ans||(imgs.length?'(odgovor na sliki)':''),ownScore:st.self,
+    checked:Object.keys(st.checked).filter(k=>st.checked[k]).map(Number),ai:res.ok?res.ai:null,
+    gradingError:res.ok?null:('['+res.error.code+'] '+res.error.message)},st);
+  if(res.ok){const was=st.graded;st.graded=true;st.aiOk=true;if(!was)await applyScore(c,res.ai.ocena,hint,st);}
   else{try{await db.doc('cards/'+c.id).update({unfinished:true});c.unfinished=true;}catch(e){}}
+  if(S!==st){if(view!=='study')render();
+    toast(res.ok?('AI ocena prejšnje kartice je shranjena: '+res.ai.ocena+'/10.'):'AI ocena prejšnje kartice ni uspela; kartica ostane odprta.');return;}
   render();const r=$('res');if(r)r.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 async function selfGrade(n){const c=cur;S.self=n;render();
@@ -772,7 +769,7 @@ function imageToDataUrl(file,maxWidth){return new Promise((resolve,reject)=>{
     const img=new Image();
     img.onerror=()=>reject(new Error('slike ni mogoče prebrati'));
     img.onload=()=>{
-      const maxW=maxWidth||1100,scale=Math.min(1,maxW/img.width);
+      const maxW=maxWidth||1100,scale=Math.min(1,maxW/img.width,(2*maxW)/img.height); // tudi višina: dolg posnetek zaslona ne ostane ogromen
       const w=Math.max(1,Math.round(img.width*scale)),h=Math.max(1,Math.round(img.height*scale));
       const cv=document.createElement('canvas');cv.width=w;cv.height=h;
       const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.drawImage(img,0,0,w,h);
@@ -785,6 +782,7 @@ function imageToDataUrl(file,maxWidth){return new Promise((resolve,reject)=>{
   reader.readAsDataURL(file);
 });}
 /* ---------- odgovor s pisalom ali kot prilepljena slika ---------- */
+const PAD_MAX_H=1620; // 420 + 4 × 300: višja tabla bi dala sliko, ki je model ne prebere zanesljivo
 function padSeg(ctx,s,i){const a=s.p[i],b=s.p[i+1]||a;ctx.strokeStyle=s.e?'#fff':'#111';ctx.lineWidth=s.e?24:2.2;ctx.lineCap='round';ctx.lineJoin='round';
   ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0]+(s.p.length===1?.01:0),b[1]);ctx.stroke();}
 function padDraw(ctx,w,h,strokes){ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);for(const s of strokes)for(let i=0;i<Math.max(1,s.p.length-1);i++)padSeg(ctx,s,i);}

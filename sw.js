@@ -1,4 +1,4 @@
-const CACHE = 'ustni-trener-v7';
+const CACHE = 'ustni-trener-v8';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -26,8 +26,11 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(req)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((cache) => cache.put(req, copy)).catch(() => {});
+        // Shrani samo uspešne odgovore: napaka strežnika (404, 500) ne sme prepisati delujoče kopije.
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((cache) => cache.put(req, copy)).catch(() => {});
+        }
         return res;
       })
       .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))

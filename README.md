@@ -1,8 +1,8 @@
 # Ustni trener
 
-Samostojna spletna aplikacija (PWA) za ustno učenje predmetov MAT (Matematika) in KS
-(Komunikacijski sistemi), 2. letnik FE. Deluje popolnoma samostojno v brskalniku —
-**brez Claude računa** in brez strežnika.
+Spletna aplikacija (PWA) za ustno učenje predmetov MAT III, KS (Komunikacijski sistemi) in Meritve,
+2. letnik FE. Teče v brskalniku **brez Claude računa**; vprašanja, odgovori in ocene so na zasebnem
+strežniku StudyLock (glej »Shranjevanje napredka«), sama koda aplikacije je statična.
 
 ## Kaj dela
 
@@ -17,7 +17,11 @@ Samostojna spletna aplikacija (PWA) za ustno učenje predmetov MAT (Matematika) 
   zasebnem strežniku (Cloudflare Workers + D1, del StudyLocka). Prijava z geslom StudyLock. Brez povezave se odgovori
   shranijo na napravi in pošljejo, ko je povezava spet na voljo. Telefon, tablica, računalnik in ChatGPT vidijo iste podatke.
 - **Dnevni izbor**: začetni zaslon pokaže samo vprašanja, ki jih je za danes določil ChatGPT (MCP `set_daily_plan`,
-  sicer samodejno iz objavljenega `daily-cards.json`). Vsa vprašanja: Več → Vsa vprašanja.
+  sicer samodejno iz objavljenega `daily-cards.json`). Aplikacija te datoteke ne bere sama: vsakih 20 minut jo
+  prebere strežnik StudyLock in vprašanja pošlje aplikaciji s sinhronizacijo. Vsa vprašanja: Več → Vsa vprašanja.
+- **Odgovor**: z govorom, tipkanjem, pisalom na tabli, fotografijo (Slikaj, do 3 slike) ali prilepljeno sliko.
+  Slike se pred pošiljanjem pomanjšajo (širina in višina). Ocena se shrani tudi, če med čakanjem nanjo odpreš
+  drugo kartico.
 - **Narekovanje**: prek vgrajenega prepoznavanja govora v brskalniku (Web Speech API,
   najbolje deluje v Chrome). Brez Claude računa, a potrebuje dovoljenje za mikrofon in
   (pri Chrome) povezavo z internetom.
@@ -44,7 +48,11 @@ index.html              # cela aplikacija (HTML + CSS + JS), brez gradnje/odvisn
 manifest.webmanifest     # PWA manifest (ime, ikone, standalone način)
 sw.js                    # service worker (osnovno predpomnjenje za delo brez interneta)
 icons/                   # ikoni za domačo zaslonsko bližnjico
+daily-cards.json         # objavljeni dnevni paket vprašanj; bere ga strežnik StudyLock, ne aplikacija
+crop.py                  # pomožno orodje: iz PDF-ja izreže slike izrezkov za paket (potrebuje requirements.txt)
 ```
+
+Ob vsaki spremembi `index.html` dvigni različico predpomnilnika v `sw.js` (`CACHE`), sicer naprave ostanejo na stari.
 
 Ni potrebe po `npm install` ali gradnji — gre za statične datoteke, ki jih lahko odpreš
 kar lokalno (`index.html`) ali postrežeš s katerim koli statičnim gostovanjem.
