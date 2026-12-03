@@ -53,6 +53,11 @@ button{font-family:inherit;color:inherit}
 .ring .bg{stroke:var(--line)} .ring .fg{stroke:var(--ok);transition:stroke-dasharray .6s}
 .ring .lab{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
 .ring .lab b{font-size:.8rem;line-height:1}
+.prog{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 15px;margin:10px 0 12px;box-shadow:var(--sh)}
+.prog h4{margin:0 0 2px;font-size:.92rem}.prog .pn{color:var(--ink2);font-size:.74rem;line-height:1.4;margin-bottom:8px}
+.prow{margin:9px 0 0}.prow .pt{display:flex;justify-content:space-between;font-size:.8rem;font-weight:600}.prow .pt span{color:var(--ink2);font-weight:500}
+.pbar{display:flex;height:9px;border-radius:5px;overflow:hidden;background:var(--line);margin-top:4px}.pbar i{display:block;height:100%}
+.pbar .m{background:#3B8A4F}.pbar .l{background:#D49A3A}.pleg{display:flex;gap:12px;flex-wrap:wrap;font-size:.7rem;color:var(--ink2);margin-top:9px}.pleg b{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .hstat{flex:1;min-width:0}.hstat .big{font-size:.95rem;font-weight:600;line-height:1.25}.hstat .sm{color:var(--ink2);font-size:.74rem;margin-top:2px;line-height:1.4}
 .streak{flex:none;text-align:center;padding:4px 10px;border-radius:10px;background:var(--warnbg);border:1px solid #EBD9B4}
 .streak b{display:block;font-size:1.1rem;line-height:1.1;color:var(--warn);font-family:var(--serif)}
@@ -432,7 +437,7 @@ function renderMenu(){
     '<div class="hstat"><div class="big">'+(!todayPlan()?'Današnji izbor še ni določen':due.length?('Še '+due.length+' '+(due.length===1?'kartica':'kartic')+' danes'):'Dnevni cilj dosežen')+'</div>'+
     '<div class="sm">'+(todayPlan()?Array.from(new Set(planCards().map(c=>c.subject))).map(s=>esc(s)+' <b>'+due.filter(c=>c.subject===s).length+'</b>').join(' · '):'ChatGPT ga objavi zjutraj')+'</div></div>'+
     '<div class="streak"><b>'+streak()+'</b><span>dni</span></div></div></div>'+
-    '<div class="sync" id="sync"></div>'+
+    '<div class="sync" id="sync"></div>'+progressHtml()+
     '<div class="setp'+(panelOpen?' show':'')+'"><button id="pPov">Povzetek</button><button id="pUvoz">Uvoz</button><button id="pTest">Preizkus AI</button><button id="pSet">Nastavitve</button><button id="pAll">'+(browseAll?'Samo današnji izbor':'Vsa vprašanja')+'</button></div>'+
     '<button class="rand" id="start"'+(due.length?'':' disabled')+'>'+(inProg?'Nadaljuj':'Začni učenje')+(due.length?' — '+due.length+' za danes':'')+'</button>'+
     (browseAll?'<div class="filts"><button data-f="all">Vse</button><button data-f="due">Zapadle</button><button data-f="weak">Slabe</button><button data-f="star">Označene</button></div>':'');
@@ -469,6 +474,20 @@ function renderMenu(){
 function openQ(c){if(!c)return;cur=c;
   S={t0:Date.now(),phase:(!c.lastAttemptAt&&hasSupport(c))?'read':'ask',hint:false,solOpen:false,checked:{},text:'',res:null,busy:false,graded:false,self:null,live:false,pad:false,strokes:[],padH:420,padW:0,eraser:false,imgs:[],more:false,pz:false};
   view='study';render();window.scrollTo(0,0);}
+/* Napredek znanja: kartica je obvladana, ko jo dvakrat na različna dneva odgovoriš z 8+ brez namiga (enako kot strežnik). */
+const ORAL_TOTAL={'MAT III':36};
+function progressHtml(){const act=cards.filter(c=>!c.archived);if(!act.length)return '';
+  const st=c=>((c.lastScore||0)>=8&&(c.intervalLevel||0)>=2)?'m':(c.lastAttemptAt?'l':'n');
+  let M=0,L=0,T=0,rows='';
+  subjects().forEach(s=>{const cs=act.filter(c=>c.subject===s);if(!cs.length)return;
+    const m=cs.filter(c=>st(c)==='m').length,l=cs.filter(c=>st(c)==='l').length,n=cs.length;M+=m;L+=l;T+=n;
+    const ch=new Set(cs.map(c=>c.chapter).filter(Boolean)).size,tot=ORAL_TOTAL[s];
+    const extra=tot&&ch?' · sklopov s karticami '+ch+'/'+tot:'';
+    rows+='<div class="prow"><div class="pt">'+esc(s)+'<span>obvladano '+m+'/'+n+extra+'</span></div><div class="pbar"><i class="m" style="width:'+(m/n*100)+'%"></i><i class="l" style="width:'+(l/n*100)+'%"></i></div></div>';});
+  const avg=(()=>{const xs=act.filter(c=>c.lastScore!=null).map(c=>c.lastScore);return xs.length?(xs.reduce((a,b)=>a+b,0)/xs.length).toFixed(1):'–';})();
+  return '<div class="prog"><h4>Znanje: '+M+' od '+T+' kartic obvladanih ('+(T?Math.round(M/T*100):0)+' %)</h4>'+
+    '<div class="pn">Obvladana = 2× na različna dneva 8+ brez namiga. Slabša ocena ni kazen: kartica se vrne prej, dokler ne gre. Povprečje zadnjih ocen: <b>'+avg+'</b>.</div>'+rows+
+    '<div class="pleg"><span><b style="background:#3B8A4F"></b>obvladano '+M+'</span><span><b style="background:#D49A3A"></b>v učenju '+L+'</span><span><b style="background:var(--line2)"></b>še ne začeto '+(T-M-L)+'</span></div></div>';}
 function hasSupport(c){return !!(c.explanation||c.answer||c.excerptText||c.excerptImageUrl);}
 function texBlock(x){x=String(x);return /\\\(|\\\[|\$/.test(x)?esc(x):'\\['+esc(x)+'\\]';}
 /* ---------- berljiv prikaz: formule ločeno, »zakaj« poudarjen, razlaga po korakih ---------- */
