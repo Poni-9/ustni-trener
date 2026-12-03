@@ -129,6 +129,17 @@ button{font-family:inherit;color:inherit}
 .sep{display:flex;align-items:center;gap:9px;margin:16px 0 11px;color:var(--ink3);font-size:.7rem;text-transform:uppercase;letter-spacing:.12em;font-weight:700}
 .sep::before,.sep::after{content:'';flex:1;height:1px;background:var(--line)}
 @keyframes fade{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+.stp-cur{background:var(--card);border:2px solid var(--ac);border-radius:14px;padding:16px 17px;font-size:1.06rem;line-height:1.75;box-shadow:var(--sh);overflow-wrap:anywhere;margin-top:8px}
+.stp-k{font-size:.68rem;font-weight:700;color:var(--ac);letter-spacing:.07em;text-transform:uppercase;margin-bottom:6px}
+.stp-dots{display:flex;gap:5px;margin:10px 0 2px;flex-wrap:wrap}.stp-dots i{flex:1;min-width:14px;height:5px;border-radius:3px;background:var(--line2)}.stp-dots i.on{background:var(--ac)}
+.stp-done{margin-top:8px;font-size:.84rem;line-height:1.5;color:var(--ink2)}.stp-done>div{padding:5px 0 5px 22px;position:relative;border-bottom:1px dashed var(--line)}.stp-done>div:before{content:'✓';position:absolute;left:3px;color:var(--ac);font-weight:700}
+.stp-nav{display:flex;gap:8px;margin-top:10px}.stp-nav button{flex:1;cursor:pointer;border-radius:11px;padding:12px 8px;font-weight:700;font-size:.92rem;border:1px solid var(--line2);background:var(--card);color:var(--ink)}.stp-nav button.pri{background:var(--ac);border-color:var(--ac);color:#fff}
+.why{color:var(--ac);font-weight:700}
+.mblk{text-align:center;margin:8px 0;overflow-x:auto;overflow-y:hidden}
+.xs{padding:10px 13px;border-radius:11px;margin:7px 0;line-height:1.65;font-size:.97rem;border-left:3px solid var(--line2);background:var(--card);overflow-wrap:anywhere}
+.xs-pred{background:var(--acbg);border-left-color:var(--ac)}.xs-primer{background:rgba(59,138,79,.11);border-left-color:#3B8A4F}.xs-past{background:rgba(199,122,30,.13);border-left-color:#C77A1E}.xs-zakaj{border-left-color:var(--ac)}
+.xl{display:block;font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;margin-bottom:3px;opacity:.75}
+.xn{display:inline-block;min-width:1.4em;font-weight:700;color:var(--ink3)}
 .ansbox{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:15px 16px;font-size:.97rem;line-height:1.65;box-shadow:var(--sh);white-space:pre-wrap;overflow-wrap:anywhere}
 .cropimg{width:100%;border-radius:11px;background:#fff;border:1px solid var(--line);margin-top:9px;cursor:zoom-in;box-shadow:var(--sh);display:block}
 .sghint{font-size:.79rem;color:var(--ink2);text-align:center;margin:13px 0 7px}
@@ -460,22 +471,51 @@ function openQ(c){if(!c)return;cur=c;
   view='study';render();window.scrollTo(0,0);}
 function hasSupport(c){return !!(c.explanation||c.answer||c.excerptText||c.excerptImageUrl);}
 function texBlock(x){x=String(x);return /\\\(|\\\[|\$/.test(x)?esc(x):'\\['+esc(x)+'\\]';}
-/* Učna opora kartice: razlaga, povzetek, formule, vzorčni odgovor in izrezek iz gradiva (v tem vrstnem redu). */
-function excerptHtml(c,withAnswer){
+/* ---------- berljiv prikaz: formule ločeno, »zakaj« poudarjen, razlaga po korakih ---------- */
+function mathSplit(t){const m=[];const x=String(t==null?'':t).replace(/\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/g,y=>{m.push(y);return '\u0000'+(m.length-1)+'\u0001';});return {x,m};}
+function richText(t,inline){const {x,m}=mathSplit(t);
+  let h=esc(x).replace(/(^|[\s(,;])(zato|ker|saj|torej|kar pomeni|to pomeni|sledi|ne pa|vendar|če in samo če)(?=[\s,:])/gi,(a,b,w)=>b+'<span class="why">'+w+'</span>');
+  return h.replace(/\u0000(\d+)\u0001/g,(_,i)=>{const f=m[+i],inner=f.slice(2,-2);
+    return (!inline&&(f.startsWith('\\[')||inner.length>30))?'<div class="mblk">\\['+esc(inner)+'\\]</div>':esc(f);});}
+function sentences(t){const {x,m}=mathSplit(t);
+  return x.split(/(?<=[.!?])\s+(?=[A-ZČŠŽĆĐ0-9„"(\u0000])/).map(s=>s.trim()).filter(Boolean)
+    .map(s=>s.replace(/\u0000(\d+)\u0001/g,(_,i)=>m[+i]));}
+const XLAB={predstava:['pred','Predstava'],intuicija:['pred','Predstava'],bistvo:['pred','Bistvo'],zakaj:['zakaj','Zakaj'],povezava:['zakaj','Povezava'],primer:['primer','Primer'],past:['past','Past'],pozor:['past','Pozor'],podvprašanje:['past','Možno podvprašanje']};
+function explainHtml(t){let n=0;
+  return sentences(t).map((s,i)=>{let k=null,body=s;
+    const lm=s.match(/^(Predstava|Intuicija|Bistvo|Zakaj|Povezava|Primer|Past|Pozor|Podvprašanje)\s*:\s*/i);
+    if(lm){k=XLAB[lm[1].toLowerCase()];body=s.slice(lm[0].length);}
+    else if(/^(Če je|Na primer|Npr\.|Primer\b|Za primer)/.test(s))k=XLAB.primer;
+    else if(/(Ne enači|Pazi|Pogosta napaka|napačno|Možno podvprašanje|podvprašanje)/i.test(s))k=/podvprašanj/i.test(s)?XLAB.podvprašanje:XLAB.past;
+    else if(i===0&&/predstavljaj|kot da|podobno kot/i.test(s))k=XLAB.predstava;
+    if(k)return '<div class="xs xs-'+k[0]+'"><span class="xl">'+k[1]+'</span>'+richText(body)+'</div>';
+    n++;return '<div class="xs"><span class="xn">'+n+'.</span> '+richText(body)+'</div>';}).join('');}
+function stepperHtml(ks){const N=ks.length,k=Math.min(S.step||0,N);
+  let h='<div class="sghint" style="margin-top:11px">Za 10 moraš povedati — po korakih</div><div class="stp-dots">'+ks.map((_,i)=>'<i class="'+(i<=k?'on':'')+'"></i>').join('')+'</div>';
+  if(k>0)h+='<div class="stp-done">'+ks.slice(0,Math.min(k,N)).map(x=>'<div>'+richText(x,true)+'</div>').join('')+'</div>';
+  if(k<N)h+='<div class="stp-cur"><div class="stp-k">Točka '+(k+1)+' od '+N+'</div>'+richText(ks[k])+'</div>'+
+    '<div class="stp-nav">'+(k>0?'<button id="stPrev">← Nazaj</button>':'')+'<button class="pri" id="stNext">'+(k+1<N?'Razumem — naprej →':'Razumem — zadnja')+'</button></div>'+
+    '<button class="hintb" id="stAll" style="margin-top:8px">Pokaži vse točke naenkrat</button>';
+  else h+='<div class="rbox plus" style="margin-top:8px">Vseh '+N+' točk si prebral. Zdaj jih skrij in povej iz glave — tudi <b>zakaj</b> velja vsaka.</div><button class="hintb" id="stPrev" style="margin-top:8px">← Še enkrat zadnjo točko</button>';
+  return h;}
+function wireSteps(N){const go=d=>{S.step=Math.max(0,Math.min(N,(S.step||0)+d));render();};
+  if($('stNext'))$('stNext').onclick=()=>go(1);if($('stPrev'))$('stPrev').onclick=()=>go(-1);if($('stAll'))$('stAll').onclick=()=>{S.step=N;render();};}
+/* Učna opora kartice: točke za 10, formule, razlaga, povzetek, vzorčni odgovor in izrezek iz gradiva. */
+function excerptHtml(c,withAnswer,steps){
   const lab=t=>'<div class="sghint" style="margin-top:11px">'+t+'</div>';
   const f=Array.isArray(c.formulas)?c.formulas.filter(Boolean):[];
   const ks=Array.isArray(c.criteria)?c.criteria.filter(Boolean):[];
   // Na kartici so samo točke, ki jih je treba povedati za 10 (in formule). Razlago da mentor v klepetu; tu je na voljo pod »Več«.
   let h='';
-  if(withAnswer!==false&&ks.length)h+=lab('Za 10 moraš povedati')+'<div class="rbox"><ol style="margin:0;padding-left:20px">'+ks.map(k=>'<li>'+esc(k)+'</li>').join('')+'</ol></div>';
+  if(withAnswer!==false&&ks.length)h+=steps?stepperHtml(ks):lab('Za 10 moraš povedati')+'<div class="rbox"><ol style="margin:0;padding-left:20px">'+ks.map(k=>'<li style="margin:4px 0">'+richText(k)+'</li>').join('')+'</ol></div>';
   else if(!ks.length)h+='<div class="rbox">Ta kartica še nima točk za 10. V klepetu napiši »razloži '+esc(c.id||'kartico')+'«.</div>';
   if(f.length)h+=lab('Formule')+'<div class="ansbox">'+f.map(texBlock).join('')+'</div>';
   const more=!!(c.explanation||c.excerptText||c.answer||c.excerptImageUrl);
   if(more)h+='<button class="hintb" id="more" style="margin-top:10px">'+(S&&S.more?'Skrij razlago in vzorčni odgovor':'Več: razlaga, vzorčni odgovor, izrezek')+'</button>';
   if(more&&S&&S.more){
-    if(c.explanation)h+=lab('Razlaga')+'<div class="ansbox">'+esc(c.explanation)+'</div>';
-    if(c.excerptText)h+=lab(c.explanation?'Povzetek':'Razlaga')+'<div class="ansbox">'+esc(c.excerptText)+'</div>';
-    if(withAnswer!==false&&c.answer)h+=lab('Vzorčni odgovor za 10')+'<div class="ansbox">'+esc(c.answer)+'</div>';
+    if(c.explanation)h+=lab('Razlaga')+explainHtml(c.explanation);
+    if(c.excerptText)h+=lab(c.explanation?'Povzetek':'Razlaga')+explainHtml(c.excerptText);
+    if(withAnswer!==false&&c.answer)h+=lab('Vzorčni odgovor za 10')+explainHtml(c.answer);
     if(c.excerptImageUrl)h+=lab('Izrezek iz gradiva'+(c.pdfRef?' ('+esc(c.pdfRef)+')':'')+' — tapni za povečavo')+'<img class="cropimg" src="'+esc(c.excerptImageUrl)+'" alt="izrezek">';
   }
   return h;}
@@ -487,9 +527,9 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
     '<div class="dayline"><div class="dl-bar"><i style="width:'+fr+'%"></i></div><div class="dl-txt">'+done+'/'+goal+(due.length?' · še '+due.length:'')+'</div></div>';
   if(S.phase==='read'){
     h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+' · novo'+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
-      '<div class="qt">'+esc(c.question)+'</div><div class="speak" style="margin-top:6px">Preberi točke, ki jih moraš povedati za 10. Razlago s skicami dobiš v ChatGPT (napiši »razloži kartice«). Ko točke skriješ, odgovarjaš iz glave.</div></div>'+excerptHtml(c)+
+      '<div class="qt">'+esc(c.question)+'</div><div class="speak" style="margin-top:6px">Pojdi skozi točke eno po eno. Pri vsaki se vprašaj, <b>zakaj</b> velja. Razlago s skicami dobiš v ChatGPT (»razloži kartice«).</div></div>'+excerptHtml(c,true,true)+
       '<div style="height:10px"></div><button class="grade" id="hide">Prebral sem — skrij in vprašaj</button>';
-    $('app').innerHTML=h;wireBack();wireImgs();$('hide').onclick=()=>{S.phase='ask';S.more=false;render();window.scrollTo(0,0);};if($('more'))$('more').onclick=()=>{S.more=!S.more;render();};typeset($('app'));return;}
+    $('app').innerHTML=h;wireBack();wireImgs();$('hide').onclick=()=>{S.phase='ask';S.more=false;S.step=0;render();window.scrollTo(0,0);};if($('more'))$('more').onclick=()=>{S.more=!S.more;render();};wireSteps((Array.isArray(c.criteria)?c.criteria.filter(Boolean):[]).length);typeset($('app'));return;}
   const ks=Array.isArray(c.criteria)?c.criteria:[];
   h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
     '<div class="qt">'+esc(c.question)+'</div><div class="speak">Najprej povej odgovor <b>na glas</b> — nato preveri spodaj.</div></div>';
