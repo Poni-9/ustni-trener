@@ -408,8 +408,16 @@ function todayPlan(){return plans.find(p=>p.id===today())||null;}
 function planCards(){const p=todayPlan();if(!p)return [];return (p.ids||[]).map(id=>cards.find(c=>c.id===id)).filter(c=>c&&!c.archived);}
 function answeredToday(id){const t=today();return attempts.some(a=>a.conceptId===id&&a.date===t&&scoreOf(a)!=null&&a.kind!=='own');}
 // Za danes: samo vprašanja iz izbora, ki ga je določil ChatGPT, in ki danes še niso ocenjena.
-function dueList(){if(todayPlan())return planCards().filter(c=>!answeredToday(c.id)||c.unfinished);return [];}
-function doneToday(){const ids=new Set(planCards().map(c=>c.id));return planCards().filter(c=>answeredToday(c.id)&&!c.unfinished).length;}
+// OBVEZNO/DODATNO: mentor v izboru označi required (podmnožica ids). Brez oznake je vse obvezno.
+function isReq(id){const p=todayPlan();return !p||!Array.isArray(p.required)||p.required.includes(id);}
+function hasExtras(){const p=todayPlan();return !!(p&&Array.isArray(p.required)&&planCards().some(c=>!isReq(c.id)));}
+function isDue(c){return !answeredToday(c.id)||c.unfinished;}
+function dueList(){if(!todayPlan())return [];const pc=planCards().filter(isDue);return pc.filter(c=>isReq(c.id)).concat(pc.filter(c=>!isReq(c.id)));}
+function reqDue(){return dueList().filter(c=>isReq(c.id));}
+function extraDue(){return dueList().filter(c=>!isReq(c.id));}
+function doneToday(){return planCards().filter(c=>isReq(c.id)&&answeredToday(c.id)&&!c.unfinished).length;}
+function extraDone(){return planCards().filter(c=>!isReq(c.id)&&answeredToday(c.id)&&!c.unfinished).length;}
+function reqTag(c){if(!todayPlan()||!planCards().some(x=>x.id===c.id))return '';return isReq(c.id)?' · OBVEZNA':' · DODATNA';}
 function streak(){const set=new Set(attempts.map(a=>a.date));let n=0,d=today();
   if(!set.has(d))d=addDays(d,-1);while(set.has(d)){n++;d=addDays(d,-1);}return n;}
 
@@ -427,26 +435,28 @@ function backBar(t){return '<div class="top"><button id="back">← seznam</butto
 function wireBack(){$('back').onclick=()=>{view='menu';render();window.scrollTo(0,0);};}
 
 function renderMenu(){
-  const due=dueList(),done=doneToday(),goal=done+due.length,frac=goal?Math.min(1,done/goal):0,C=2*Math.PI*22;
+  const due=dueList(),rd=reqDue(),xd=extraDue(),done=doneToday(),goal=done+rd.length,frac=goal?Math.min(1,done/goal):0,C=2*Math.PI*22;
   const inProg=queue&&qPos<queue.length;
   const dateLbl=new Intl.DateTimeFormat('sl-SI',{timeZone:'Europe/Ljubljana',day:'numeric',month:'long'}).format(new Date());
   let h='<div class="hd"><div class="hd-t">Ustni trener <span>· danes, '+esc(dateLbl)+'</span></div>'+
     '<button class="gear'+(panelOpen?' on':'')+'" id="gear">Več</button></div>'+
     '<div class="hero"><div class="hrow"><div class="ring"><svg width="56" height="56" viewBox="0 0 56 56"><circle class="bg" cx="28" cy="28" r="22"></circle>'+
     '<circle class="fg" cx="28" cy="28" r="22" stroke-dasharray="'+(frac*C).toFixed(1)+' '+C.toFixed(1)+'"></circle></svg><div class="lab"><b>'+done+'/'+goal+'</b></div></div>'+
-    '<div class="hstat"><div class="big">'+(!todayPlan()?'Današnji izbor še ni določen':due.length?('Še '+due.length+' '+(due.length===1?'kartica':'kartic')+' danes'):'Dnevni cilj dosežen')+'</div>'+
-    '<div class="sm">'+(todayPlan()?Array.from(new Set(planCards().map(c=>c.subject))).map(s=>esc(s)+' <b>'+due.filter(c=>c.subject===s).length+'</b>').join(' · '):'ChatGPT ga objavi zjutraj')+'</div></div>'+
+    '<div class="hstat"><div class="big">'+(!todayPlan()?'Današnji izbor še ni določen':rd.length?('Še '+rd.length+' '+(rd.length===1?'obvezna':rd.length===2?'obvezni':rd.length<5?'obvezne':'obveznih')+' danes'):'Obvezno opravljeno ✓')+'</div>'+
+    '<div class="sm">'+(!todayPlan()?'ChatGPT ga objavi zjutraj':(rd.length?'Ko jih narediš, si danes sproti.':'Danes si sproti.')+(hasExtras()?' Dodatne: '+extraDone()+' narejenih, še '+xd.length+' (niso obvezne — prinesejo prednost).':''))+'</div></div>'+
     '<div class="streak"><b>'+streak()+'</b><span>dni</span></div></div></div>'+
     '<div class="sync" id="sync"></div>'+progressHtml()+
     '<div class="setp'+(panelOpen?' show':'')+'"><button id="pPov">Povzetek</button><button id="pUvoz">Uvoz</button><button id="pTest">Preizkus AI</button><button id="pSet">Nastavitve</button><button id="pAll">'+(browseAll?'Samo današnji izbor':'Vsa vprašanja')+'</button></div>'+
-    '<button class="rand" id="start"'+(due.length?'':' disabled')+'>'+(inProg?'Nadaljuj':'Začni učenje')+(due.length?' — '+due.length+' za danes':'')+'</button>'+
+    '<button class="rand" id="start"'+(due.length?'':' disabled')+'>'+(inProg?'Nadaljuj':'Začni učenje')+(rd.length?' — '+rd.length+' obveznih':xd.length?' — dodatne ('+xd.length+')':'')+'</button>'+
     (browseAll?'<div class="filts"><button data-f="all">Vse</button><button data-f="due">Zapadle</button><button data-f="weak">Slabe</button><button data-f="star">Označene</button></div>':'');
   const t=today();let any=false;
   // Privzeto: IZKLJUČNO današnji izbor (v vrstnem redu, ki ga je določil ChatGPT). Vsa vprašanja samo na zahtevo (Več → Vsa vprašanja).
   const pool=browseAll?cards.filter(c=>!c.archived).sort((a,b)=>a.id.localeCompare(b.id)):planCards();
   const subjOrder=browseAll?subjects():Array.from(new Set(pool.map(c=>c.subject)));
+  const groups=browseAll?[[null,pool]]:(hasExtras()?[['obvezno',pool.filter(c=>isReq(c.id))],['dodatno',pool.filter(c=>!isReq(c.id))]]:[[null,pool]]);
+  groups.forEach(([gk,gpool])=>{
   subjOrder.forEach(s=>{const col=colOf(s);let rows='',n=0;
-    pool.filter(c=>c.subject===s).forEach(c=>{n++;
+    gpool.filter(c=>c.subject===s).forEach(c=>{n++;
       if(!browseAll){const r=c.lastScore,done=answeredToday(c.id)&&!c.unfinished;
         rows+='<button class="qrow '+(done?gcls(r):'')+'" data-id="'+esc(c.id)+'"><span class="n">'+n+'.</span><span class="t">'+(c.star?'★ ':'')+esc(c.question)+
           '<small>'+(c.unfinished?'nedokončano':done?'danes opravljeno':(!c.lastAttemptAt?'novo':'ponovitev'))+'</small></span><span class="sc">'+(done&&r!=null?r:'–')+'</span></button>';return;}
@@ -456,7 +466,7 @@ function renderMenu(){
       if(filt==='due'&&!(c.unfinished||(c.dueDate&&c.dueDate<=t)))return;
       rows+='<button class="qrow '+gcls(r)+'" data-id="'+esc(c.id)+'"><span class="n">'+n+'.</span><span class="t">'+(c.star?'★ ':'')+esc(c.question)+
         '<small>'+(c.unfinished?'nedokončano':(!c.lastAttemptAt?'novo':(c.dueDate<=t?'za ponovitev':'naslednjič '+esc(c.dueDate))))+'</small></span><span class="sc">'+(r!=null?r:'–')+'</span></button>';});
-    if(rows){any=true;h+='<div class="sect" style="background:'+col[1]+';color:'+col[0]+'">'+esc(s)+'</div><div class="list">'+rows+'</div>';}});
+    if(rows){any=true;h+='<div class="sect" style="background:'+col[1]+';color:'+col[0]+'">'+esc(s)+(gk==='obvezno'?' — OBVEZNO danes':gk==='dodatno'?' — DODATNO (če ti ostane čas)':'')+'</div><div class="list">'+rows+'</div>';}});});
   if(!any)h+='<div class="rbox">'+(browseAll?'Ni vprašanj v tem filtru.':(todayPlan()?'V današnjem izboru ni vprašanj.':'ChatGPT današnjega izbora še ni objavil. Ko ga objavi, se tukaj pokaže samodejno.'))+'</div>';
   $('app').innerHTML=h;
   document.querySelectorAll('.filts button').forEach(b=>{b.classList.toggle('on',b.dataset.f===filt);b.onclick=()=>{filt=b.dataset.f;renderMenu();};});
@@ -542,17 +552,17 @@ function excerptHtml(c,withAnswer,steps){
   return h;}
 function renderStudy(){const c=cur,col=colOf(c.subject);
   document.documentElement.style.setProperty('--ac',col[0]);document.documentElement.style.setProperty('--acbg',col[1]);
-  const due=dueList(),done=doneToday(),goal=done+due.length,fr=goal?Math.round(done/goal*100):0;
+  const rd=reqDue(),done=doneToday(),goal=done+rd.length,fr=goal?Math.round(done/goal*100):0;
   const pos=queue?(' · '+(qPos+1)+'/'+queue.length):'';
   let h='<div class="top"><button id="back">← seznam</button></div>'+
-    '<div class="dayline"><div class="dl-bar"><i style="width:'+fr+'%"></i></div><div class="dl-txt">'+done+'/'+goal+(due.length?' · še '+due.length:'')+'</div></div>';
+    '<div class="dayline"><div class="dl-bar"><i style="width:'+fr+'%"></i></div><div class="dl-txt">'+done+'/'+goal+' obveznih'+(rd.length?' · še '+rd.length:' ✓')+'</div></div>';
   if(S.phase==='read'){
-    h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+' · novo'+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
+    h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+' · novo'+reqTag(c)+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
       '<div class="qt">'+esc(c.question)+'</div>'+plainHtml(c)+'<div class="speak" style="margin-top:6px">Pojdi skozi točke eno po eno. Pri vsaki se vprašaj, <b>zakaj</b> velja. Razlago s skicami dobiš v ChatGPT (»razloži kartice«).</div></div>'+excerptHtml(c,true,true)+
       '<div style="height:10px"></div><button class="grade" id="hide">Prebral sem — skrij in vprašaj</button>';
     $('app').innerHTML=h;wireBack();wireImgs();$('hide').onclick=()=>{S.phase='ask';S.more=false;S.step=0;render();window.scrollTo(0,0);};if($('more'))$('more').onclick=()=>{S.more=!S.more;render();};wireSteps((Array.isArray(c.criteria)?c.criteria.filter(Boolean):[]).length);typeset($('app'));return;}
   const ks=Array.isArray(c.criteria)?c.criteria:[];
-  h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
+  h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+reqTag(c)+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
     '<div class="qt">'+esc(c.question)+'</div>'+plainHtml(c)+'<div class="speak">Najprej povej odgovor <b>na glas</b> — nato preveri spodaj.</div></div>';
   if(ks.length)h+='<button class="hintb" id="hint">'+(S.hint?'Skrij namig':'Namig — ključne točke')+'</button>'+
     (S.hint?'<div class="kbox"><div class="chips">'+ks.map(k=>'<span class="kchip">'+esc(k)+'</span>').join('')+'</div></div>':'');
