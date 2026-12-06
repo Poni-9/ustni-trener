@@ -1,4 +1,4 @@
-const CACHE = 'ustni-trener-v15';
+const CACHE = 'ustni-trener-v16';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

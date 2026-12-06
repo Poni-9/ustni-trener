@@ -430,15 +430,15 @@ function mediaFor(d){return media.find(m=>m.id===d&&m.url)||null;}
 function mediaBtn(){const m=mediaFor(today());if(!m)return '';
   return '<a class="rand" style="display:block;text-align:center;text-decoration:none;margin:8px 0;background:var(--acbg,#eef);color:var(--ac,#335)" href="'+esc(m.url)+'" target="_blank" rel="noopener">🎧 NotebookLM za danes — podcast · video · kartice · kviz</a>';}
 function nlmDate(){const m=/^#nlm=(\d{4}-\d{2}-\d{2})/.exec(location.hash);return m?m[1]:addDays(today(),new Date().getHours()>=12?1:0);}
-function nlmCards(d){const p=plans.find(x=>x.id===d);let list;
+function nlmCards(d){const p=plans.find(x=>x.id===d);let list;const isMat=c=>normalizeSubject(c.subject)==='MAT III';
   if(p){list=(p.ids||[]).map(id=>cards.find(c=>c.id===id)).filter(c=>c&&!c.archived);
     if(Array.isArray(p.required))list=list.filter(c=>p.required.includes(c.id)).concat(list.filter(c=>!p.required.includes(c.id)));}
   else{list=cards.filter(c=>!c.archived&&(c.unfinished||(c.dueDate&&c.dueDate<=d)));
     list.sort((a,b)=>((a.lastAttemptAt?1:0)-(b.lastAttemptAt?1:0))||((a.lastScore??11)-(b.lastScore??11))||a.id.localeCompare(b.id));}
   // Samo NOVE kartice (kot strežnik get_notebooklm_source); če jih ni, 4 najslabše zapadle ponovitve.
-  const nov=list.filter(c=>!c.lastAttemptAt);
+  list=list.filter(isMat);const nov=list.filter(c=>!c.lastAttemptAt);
   if(nov.length)return nov;
-  return cards.filter(c=>!c.archived&&c.lastAttemptAt&&(c.unfinished||(c.dueDate&&c.dueDate<=d))).sort((a,b)=>(a.lastScore??0)-(b.lastScore??0)).slice(0,4);}
+  return cards.filter(c=>isMat(c)&&!c.archived&&c.lastAttemptAt&&(c.unfinished||(c.dueDate&&c.dueDate<=d))).sort((a,b)=>(a.lastScore??0)-(b.lastScore??0)).slice(0,4);}
 function nlmText(d,list){const L=[];
   L.push('USTNI IZPIT – MATEMATIKA III (FE Ljubljana) – kartice za '+d);
   L.push('Število kartic: '+list.length+' (nove: '+list.filter(c=>!c.lastAttemptAt).length+', ponovitve: '+list.filter(c=>c.lastAttemptAt).length+')');
