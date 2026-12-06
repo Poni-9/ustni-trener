@@ -454,12 +454,12 @@ function renderNlm(){const d=nlmDate(),list=nlmCards(d),m=mediaFor(d);
     '<div class="rbox"><b id="nlm-count">'+list.length+'</b> kartic za '+esc(d)+(plans.find(x=>x.id===d)?' (iz dnevnega izbora)':' (po razporedu: zapadle do tega dne)')+'.'+
     (m?' Shranjena povezava: <a id="nlm-saved" href="'+esc(m.url)+'" target="_blank">'+esc(m.url)+'</a>':' Povezava še ni shranjena.')+'</div>'+
     '<div class="rbox"><b>Skupine za video</b> (po največ 4 kartice):<ol id="nlm-groups">'+groups.map(g=>'<li>'+g.map(c=>esc(c.question)).join(' | ')+'</li>').join('')+'</ol></div>'+
-    '<div class="rbox" style="display:flex;gap:6px"><input id="nlm-url" style="flex:1" placeholder="https://notebooklm.google.com/notebook/…" value="'+esc(m?m.url:'')+'"><button id="nlm-save">Shrani povezavo</button></div>'+
+    '<div class="rbox" style="display:flex;gap:6px"><input id="nlm-url" style="flex:1" placeholder="https://notebook.google.com/notebook/…" value="'+esc(m?m.url:'')+'"><button id="nlm-save">Shrani povezavo</button></div>'+
     '<div class="rbox"><b>Vir za NotebookLM</b> (kopiraj vse):<pre id="nlm-src" style="white-space:pre-wrap;font-size:12px;max-height:50vh;overflow:auto">'+esc(nlmText(d,list))+'</pre></div>';
   $('app').innerHTML=h;
   $('back').onclick=()=>{history.replaceState(null,'',location.pathname);view='menu';render();};
   $('nlm-save').onclick=async()=>{const url=$('nlm-url').value.trim();
-    if(!/^https:\/\/[\w.-]*(notebooklm|gemini)\.google\.com\//.test(url)){toast('Povezava mora biti z notebooklm.google.com ali gemini.google.com');return;}
+    if(!/^https:\/\/[\w.-]*(notebooklm|gemini)\.google\.com\//.test(url)){toast('Povezava mora biti z notebook.google.com (Gemini Notebook)');return;}
     await db.doc('media/'+d).set({date:d,url,items:list.map(c=>c.id),set_at:new Date().toISOString(),device:DEVICE});
     await reload();renderNlm();toast('Povezava shranjena.');};}
 
