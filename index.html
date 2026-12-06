@@ -459,7 +459,7 @@ function renderNlm(){const d=nlmDate(),list=nlmCards(d),m=mediaFor(d);
   $('app').innerHTML=h;
   $('back').onclick=()=>{history.replaceState(null,'',location.pathname);view='menu';render();};
   $('nlm-save').onclick=async()=>{const url=$('nlm-url').value.trim();
-    if(!/^https:\/\/[\w.-]*(notebooklm|gemini)\.google\.com\//.test(url)){toast('Povezava mora biti z notebook.google.com (Gemini Notebook)');return;}
+    if(!/^https:\/\/[\w.-]*(notebook|notebooklm|gemini)\.google\.com\//.test(url)){toast('Povezava mora biti z notebook.google.com (Gemini Notebook)');return;}
     await db.doc('media/'+d).set({date:d,url,items:list.map(c=>c.id),set_at:new Date().toISOString(),device:DEVICE});
     await reload();renderNlm();toast('Povezava shranjena.');};}
 
