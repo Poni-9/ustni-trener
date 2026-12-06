@@ -211,7 +211,7 @@ const LS_TOKEN='ustniTrener.token',LS_OUTBOX='ustniTrener.outbox',LS_SEQ='ustniT
 const DEVICE=/Android/.test(navigator.userAgent)?(/Mobile/.test(navigator.userAgent)?'telefon':'tablica'):(/iPhone/.test(navigator.userAgent)?'telefon':'računalnik');
 
 let db=null,dictCap=null;
-let cards=[],attempts=[],plans=[];
+let cards=[],attempts=[],plans=[],media=[];
 let browseAll=false;
 let view='menu',filt='all',panelOpen=false;
 let queue=null,qPos=0,cur=null;           // cur = card object
@@ -279,7 +279,7 @@ const sync={state:'idle',msg:'',last:0,busy:false,timer:null};
 function token(){return localStorage.getItem(LS_TOKEN)||'';}
 function outbox(){try{return JSON.parse(localStorage.getItem(LS_OUTBOX)||'[]');}catch(e){return [];}}
 function saveOutbox(o){localStorage.setItem(LS_OUTBOX,JSON.stringify(o));}
-function queueOp(op){if(!['cards','attempts','daily_stats'].includes(op.coll))return;const o=outbox();o.push(op);saveOutbox(o);scheduleSync(600);}
+function queueOp(op){if(!['cards','attempts','daily_stats','media'].includes(op.coll))return;const o=outbox();o.push(op);saveOutbox(o);scheduleSync(600);}
 function scheduleSync(ms){clearTimeout(sync.timer);sync.timer=setTimeout(syncNow,ms);}
 async function api(path,opt){
   const r=await fetch(API+path,Object.assign({},opt,{headers:{'Content-Type':'application/json',Authorization:'Bearer '+token()}}));
@@ -376,6 +376,8 @@ async function init(){
   window.addEventListener('online',()=>syncNow());
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncNow();});
   if(!token()){view='login';render();return;}
+  if(/^#nlm/.test(location.hash))view='nlm';
+  window.addEventListener('hashchange',()=>{if(/^#nlm/.test(location.hash)){view='nlm';render();}});
   await reload();render();
   afterLogin().catch(e=>{sync.state='error';sync.msg=e.message;syncBadge();});
 }
@@ -401,6 +403,7 @@ async function reload(){
   try{cards=docs(await db.collection('cards').get()).map(c=>({...c,subject:normalizeSubject(c.subject)}));}catch(e){toast('Napaka pri branju kartic: '+(e.message||e));}
   try{attempts=docs(await db.collection('attempts').get()).map(a=>({...a,subject:normalizeSubject(a.subject)}));}catch(e){attempts=[];}
   try{plans=docs(await db.collection('plans').get());}catch(e){plans=[];}
+  try{media=docs(await db.collection('media').get());}catch(e){media=[];}
 }
 
 /* ---------- vrsta ---------- */
@@ -421,6 +424,45 @@ function reqTag(c){if(!todayPlan()||!planCards().some(x=>x.id===c.id))return '';
 function streak(){const set=new Set(attempts.map(a=>a.date));let n=0,d=today();
   if(!set.has(d))d=addDays(d,-1);while(set.has(d)){n++;d=addDays(d,-1);}return n;}
 
+/* ---------- NotebookLM (podcast, video, kartice, kviz) ---------- */
+// #nlm ali #nlm=YYYY-MM-DD: besedilo kartic dneva za vir v NotebookLM + shranjevanje povezave do zvezka (coll media, id = datum).
+function mediaFor(d){return media.find(m=>m.id===d&&m.url)||null;}
+function mediaBtn(){const m=mediaFor(today());if(!m)return '';
+  return '<a class="rand" style="display:block;text-align:center;text-decoration:none;margin:8px 0;background:var(--acbg,#eef);color:var(--ac,#335)" href="'+esc(m.url)+'" target="_blank" rel="noopener">🎧 NotebookLM za danes — podcast · video · kartice · kviz</a>';}
+function nlmDate(){const m=/^#nlm=(\d{4}-\d{2}-\d{2})/.exec(location.hash);return m?m[1]:addDays(today(),new Date().getHours()>=12?1:0);}
+function nlmCards(d){const p=plans.find(x=>x.id===d);let list;
+  if(p){list=(p.ids||[]).map(id=>cards.find(c=>c.id===id)).filter(c=>c&&!c.archived);
+    if(Array.isArray(p.required))list=list.filter(c=>p.required.includes(c.id)).concat(list.filter(c=>!p.required.includes(c.id)));}
+  else{list=cards.filter(c=>!c.archived&&(c.unfinished||(c.dueDate&&c.dueDate<=d)));
+    list.sort((a,b)=>((a.lastAttemptAt?1:0)-(b.lastAttemptAt?1:0))||((a.lastScore??11)-(b.lastScore??11))||a.id.localeCompare(b.id));}
+  return list;}
+function nlmText(d,list){const L=[];
+  L.push('USTNI IZPIT – MATEMATIKA III (FE Ljubljana) – kartice za '+d);
+  L.push('Število kartic: '+list.length+' (nove: '+list.filter(c=>!c.lastAttemptAt).length+', ponovitve: '+list.filter(c=>c.lastAttemptAt).length+')');
+  list.forEach((c,i)=>{L.push('');L.push('=== KARTICA '+(i+1)+': '+c.question+' ===');
+    L.push('Status: '+(!c.lastAttemptAt?'NOVA':'ponovitev, zadnja ocena '+(c.lastScore??'–')+'/10'));
+    if(c.plain)L.push('Kaj v resnici sprašujejo:\n'+c.plain);
+    if(Array.isArray(c.criteria)&&c.criteria.length)L.push('Točke za oceno 10:\n'+c.criteria.map((k,j)=>(j+1)+'. '+k).join('\n'));
+    if(c.explanation)L.push('Razlaga:\n'+c.explanation);
+    if(c.answer)L.push('Vzorčni odgovor:\n'+c.answer);
+    if(Array.isArray(c.formulas)&&c.formulas.length)L.push('Formule:\n'+c.formulas.join('\n'));
+    if(c.excerptText)L.push('Iz gradiva'+(c.pdfRef?' ('+c.pdfRef+')':'')+':\n'+c.excerptText);});
+  return L.join('\n');}
+function renderNlm(){const d=nlmDate(),list=nlmCards(d),m=mediaFor(d);
+  const groups=[];for(let i=0;i<list.length;i+=4)groups.push(list.slice(i,i+4));
+  let h=backBar('NotebookLM · '+d)+
+    '<div class="rbox"><b id="nlm-count">'+list.length+'</b> kartic za '+esc(d)+(plans.find(x=>x.id===d)?' (iz dnevnega izbora)':' (po razporedu: zapadle do tega dne)')+'.'+
+    (m?' Shranjena povezava: <a id="nlm-saved" href="'+esc(m.url)+'" target="_blank">'+esc(m.url)+'</a>':' Povezava še ni shranjena.')+'</div>'+
+    '<div class="rbox"><b>Skupine za video</b> (po največ 4 kartice):<ol id="nlm-groups">'+groups.map(g=>'<li>'+g.map(c=>esc(c.question)).join(' | ')+'</li>').join('')+'</ol></div>'+
+    '<div class="rbox" style="display:flex;gap:6px"><input id="nlm-url" style="flex:1" placeholder="https://notebooklm.google.com/notebook/…" value="'+esc(m?m.url:'')+'"><button id="nlm-save">Shrani povezavo</button></div>'+
+    '<div class="rbox"><b>Vir za NotebookLM</b> (kopiraj vse):<pre id="nlm-src" style="white-space:pre-wrap;font-size:12px;max-height:50vh;overflow:auto">'+esc(nlmText(d,list))+'</pre></div>';
+  $('app').innerHTML=h;
+  $('back').onclick=()=>{history.replaceState(null,'',location.pathname);view='menu';render();};
+  $('nlm-save').onclick=async()=>{const url=$('nlm-url').value.trim();
+    if(!/^https:\/\/[\w.-]*(notebooklm|gemini)\.google\.com\//.test(url)){toast('Povezava mora biti z notebooklm.google.com ali gemini.google.com');return;}
+    await db.doc('media/'+d).set({date:d,url,items:list.map(c=>c.id),set_at:new Date().toISOString(),device:DEVICE});
+    await reload();renderNlm();toast('Povezava shranjena.');};}
+
 /* ---------- render ---------- */
 function render(){
   if(view==='login')return renderLogin();
@@ -430,6 +472,7 @@ function render(){
   if(view==='uvoz')return renderUvoz();
   if(view==='test')return renderTest();
   if(view==='nastavitve')return renderNastavitve();
+  if(view==='nlm')return renderNlm();
 }
 function backBar(t){return '<div class="top"><button id="back">← seznam</button><div class="hd-t" style="margin-left:4px">'+esc(t)+'</div></div>';}
 function wireBack(){$('back').onclick=()=>{view='menu';render();window.scrollTo(0,0);};}
@@ -445,7 +488,7 @@ function renderMenu(){
     '<div class="hstat"><div class="big">'+(!todayPlan()?'Današnji izbor še ni določen':rd.length?('Še '+rd.length+' '+(rd.length===1?'obvezna':rd.length===2?'obvezni':rd.length<5?'obvezne':'obveznih')+' danes'):'Obvezno opravljeno ✓')+'</div>'+
     '<div class="sm">'+(!todayPlan()?'ChatGPT ga objavi zjutraj':(rd.length?'Ko jih narediš, si danes sproti.':'Danes si sproti.')+(hasExtras()?' Dodatne: '+extraDone()+' narejenih, še '+xd.length+' (niso obvezne — prinesejo prednost).':''))+'</div></div>'+
     '<div class="streak"><b>'+streak()+'</b><span>dni</span></div></div></div>'+
-    '<div class="sync" id="sync"></div>'+progressHtml()+
+    '<div class="sync" id="sync"></div>'+mediaBtn()+progressHtml()+
     '<div class="setp'+(panelOpen?' show':'')+'"><button id="pPov">Povzetek</button><button id="pUvoz">Uvoz</button><button id="pTest">Preizkus AI</button><button id="pSet">Nastavitve</button><button id="pAll">'+(browseAll?'Samo današnji izbor':'Vsa vprašanja')+'</button></div>'+
     '<button class="rand" id="start"'+(due.length?'':' disabled')+'>'+(inProg?'Nadaljuj':'Začni učenje')+(rd.length?' — '+rd.length+' obveznih':xd.length?' — dodatne ('+xd.length+')':'')+'</button>'+
     (browseAll?'<div class="filts"><button data-f="all">Vse</button><button data-f="due">Zapadle</button><button data-f="weak">Slabe</button><button data-f="star">Označene</button></div>':'');
