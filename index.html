@@ -386,7 +386,7 @@ async function mergeQuestions(items,onProgress=()=>{}){
     const id=String(it.id).trim().replace(/[^\w\-]/g,'_');
     const content={subject:normalizeSubject(String(it.subject)),pdfRef:it.pdfRef||'',excerptText:it.excerptText||'',excerptImageUrl:it.excerptImageUrl||null,
       question:String(it.question),criteria:Array.isArray(it.criteria)?it.criteria.map(String):[],kind:it.kind||'qa'};
-    if(it.explanation!=null)content.explanation=String(it.explanation);if(it.answer!=null)content.answer=String(it.answer);
+    if(it.explanation!=null)content.explanation=String(it.explanation);if(it.answer!=null)content.answer=String(it.answer);if(it.plain!=null)content.plain=String(it.plain);
     if(Array.isArray(it.formulas))content.formulas=it.formulas.map(String);
     try{const ref=db.doc('cards/'+id),snap=await ref.get();
       if(!snap.exists){const d=it.date||today();
@@ -519,6 +519,8 @@ function stepperHtml(ks){const N=ks.length,k=Math.min(S.step||0,N);
   return h;}
 function wireSteps(N){const go=d=>{S.step=Math.max(0,Math.min(N,(S.step||0)+d));render();};
   if($('stNext'))$('stNext').onclick=()=>go(1);if($('stPrev'))$('stPrev').onclick=()=>go(-1);if($('stAll'))$('stAll').onclick=()=>{S.step=N;render();};}
+/* »Kaj hoče vprašanje« – preprosta razlaga vprašanja, vedno vidna pod vprašanjem. */
+function plainHtml(c){if(!c.plain)return '';return '<div class="rbox" style="margin-top:8px;border-left:4px solid var(--ac)"><div class="sghint" style="margin:0 0 4px">Kaj te v resnici sprašujejo</div>'+explainHtml(String(c.plain))+'</div>';}
 /* Učna opora kartice: točke za 10, formule, razlaga, povzetek, vzorčni odgovor in izrezek iz gradiva. */
 function excerptHtml(c,withAnswer,steps){
   const lab=t=>'<div class="sghint" style="margin-top:11px">'+t+'</div>';
@@ -546,12 +548,12 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
     '<div class="dayline"><div class="dl-bar"><i style="width:'+fr+'%"></i></div><div class="dl-txt">'+done+'/'+goal+(due.length?' · še '+due.length:'')+'</div></div>';
   if(S.phase==='read'){
     h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+' · novo'+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
-      '<div class="qt">'+esc(c.question)+'</div><div class="speak" style="margin-top:6px">Pojdi skozi točke eno po eno. Pri vsaki se vprašaj, <b>zakaj</b> velja. Razlago s skicami dobiš v ChatGPT (»razloži kartice«).</div></div>'+excerptHtml(c,true,true)+
+      '<div class="qt">'+esc(c.question)+'</div>'+plainHtml(c)+'<div class="speak" style="margin-top:6px">Pojdi skozi točke eno po eno. Pri vsaki se vprašaj, <b>zakaj</b> velja. Razlago s skicami dobiš v ChatGPT (»razloži kartice«).</div></div>'+excerptHtml(c,true,true)+
       '<div style="height:10px"></div><button class="grade" id="hide">Prebral sem — skrij in vprašaj</button>';
     $('app').innerHTML=h;wireBack();wireImgs();$('hide').onclick=()=>{S.phase='ask';S.more=false;S.step=0;render();window.scrollTo(0,0);};if($('more'))$('more').onclick=()=>{S.more=!S.more;render();};wireSteps((Array.isArray(c.criteria)?c.criteria.filter(Boolean):[]).length);typeset($('app'));return;}
   const ks=Array.isArray(c.criteria)?c.criteria:[];
   h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
-    '<div class="qt">'+esc(c.question)+'</div><div class="speak">Najprej povej odgovor <b>na glas</b> — nato preveri spodaj.</div></div>';
+    '<div class="qt">'+esc(c.question)+'</div>'+plainHtml(c)+'<div class="speak">Najprej povej odgovor <b>na glas</b> — nato preveri spodaj.</div></div>';
   if(ks.length)h+='<button class="hintb" id="hint">'+(S.hint?'Skrij namig':'Namig — ključne točke')+'</button>'+
     (S.hint?'<div class="kbox"><div class="chips">'+ks.map(k=>'<span class="kchip">'+esc(k)+'</span>').join('')+'</div></div>':'');
   h+='<button class="solbtn'+(S.solOpen?' open':'')+'" id="sol">'+(S.solOpen?'Skrij točke za 10':'Pokaži točke za 10')+'</button>'+
