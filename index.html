@@ -576,6 +576,7 @@ function stepperHtml(ks){const N=ks.length,k=Math.min(S.step||0,N);
 function wireSteps(N){const go=d=>{S.step=Math.max(0,Math.min(N,(S.step||0)+d));render();};
   if($('stNext'))$('stNext').onclick=()=>go(1);if($('stPrev'))$('stPrev').onclick=()=>go(-1);if($('stAll'))$('stAll').onclick=()=>{S.step=N;render();};}
 /* »Kaj hoče vprašanje« – preprosta razlaga vprašanja, vedno vidna pod vprašanjem. */
+function lkLink(c){if(!c||!c.id||!/^MAT-L/.test(c.id))return '';return '<a class="hintb" style="margin-top:12px;display:block;text-align:center;text-decoration:none;font-weight:700" target="_blank" rel="noopener" href="https://poni-9.github.io/ucilnica/#k='+encodeURIComponent(c.id)+'">Ne razumem → interaktivna razlaga ↗</a>';}
 function plainHtml(c){if(!c.plain)return '';return '<div class="rbox" style="margin-top:8px;border-left:4px solid var(--ac)"><div class="sghint" style="margin:0 0 4px">Kaj te v resnici sprašujejo</div>'+explainHtml(String(c.plain))+'</div>';}
 /* Učna opora kartice: točke za 10, formule, razlaga, povzetek, vzorčni odgovor in izrezek iz gradiva. */
 function excerptHtml(c,withAnswer,steps){
@@ -587,7 +588,6 @@ function excerptHtml(c,withAnswer,steps){
   if(withAnswer!==false&&ks.length)h+=steps?stepperHtml(ks):lab('Za 10 moraš povedati')+'<div class="rbox"><ol style="margin:0;padding-left:20px">'+ks.map(k=>'<li style="margin:4px 0">'+richText(k)+'</li>').join('')+'</ol></div>';
   else if(!ks.length)h+='<div class="rbox">Ta kartica še nima točk za 10. V klepetu napiši »razloži '+esc(c.id||'kartico')+'«.</div>';
   if(f.length)h+=lab('Formule')+'<div class="ansbox">'+f.map(texBlock).join('')+'</div>';
-  if(c.id&&/^MAT-L/.test(c.id))h+='<a class="hintb" style="margin-top:10px;display:block;text-align:center;text-decoration:none" target="_blank" rel="noopener" href="https://poni-9.github.io/ucilnica/#k='+encodeURIComponent(c.id)+'">Ne razumem → interaktivna razlaga ↗</a>';
   const more=!!(c.explanation||c.excerptText||c.answer||c.excerptImageUrl);
   if(more)h+='<button class="hintb" id="more" style="margin-top:10px">'+(S&&S.more?'Skrij razlago in vzorčni odgovor':'Več: razlaga, vzorčni odgovor, izrezek')+'</button>';
   if(more&&S&&S.more){
@@ -605,12 +605,12 @@ function renderStudy(){const c=cur,col=colOf(c.subject);
     '<div class="dayline"><div class="dl-bar"><i style="width:'+fr+'%"></i></div><div class="dl-txt">'+done+'/'+goal+' obveznih'+(rd.length?' · še '+rd.length:' ✓')+'</div></div>';
   if(S.phase==='read'){
     h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+' · novo'+reqTag(c)+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
-      '<div class="qt">'+esc(c.question)+'</div>'+plainHtml(c)+'<div class="speak" style="margin-top:6px">Pojdi skozi točke eno po eno. Pri vsaki se vprašaj, <b>zakaj</b> velja. Razlago s skicami dobiš v ChatGPT (»razloži kartice«).</div></div>'+excerptHtml(c,true,true)+
+      '<div class="qt">'+esc(c.question)+'</div>'+plainHtml(c)+lkLink(c)+'<div class="speak" style="margin-top:6px">Pojdi skozi točke eno po eno. Pri vsaki se vprašaj, <b>zakaj</b> velja. Razlago s skicami dobiš v ChatGPT (»razloži kartice«).</div></div>'+excerptHtml(c,true,true)+
       '<div style="height:10px"></div><button class="grade" id="hide">Prebral sem — skrij in vprašaj</button>';
     $('app').innerHTML=h;wireBack();wireImgs();$('hide').onclick=()=>{S.phase='ask';S.more=false;S.step=0;render();window.scrollTo(0,0);};if($('more'))$('more').onclick=()=>{S.more=!S.more;render();};wireSteps((Array.isArray(c.criteria)?c.criteria.filter(Boolean):[]).length);typeset($('app'));return;}
   const ks=Array.isArray(c.criteria)?c.criteria:[];
   h+='<div class="qcard"><span class="qtag">'+esc(c.subject)+reqTag(c)+pos+'</span><div class="qsrc">'+esc(c.pdfRef||'')+'</div>'+
-    '<div class="qt">'+esc(c.question)+'</div>'+plainHtml(c)+'<div class="speak">Najprej povej odgovor <b>na glas</b> — nato preveri spodaj.</div></div>';
+    '<div class="qt">'+esc(c.question)+'</div>'+plainHtml(c)+lkLink(c)+'<div class="speak">Najprej povej odgovor <b>na glas</b> — nato preveri spodaj.</div></div>';
   if(ks.length)h+='<button class="hintb" id="hint">'+(S.hint?'Skrij namig':'Namig — ključne točke')+'</button>'+
     (S.hint?'<div class="kbox"><div class="chips">'+ks.map(k=>'<span class="kchip">'+esc(k)+'</span>').join('')+'</div></div>':'');
   h+='<button class="solbtn'+(S.solOpen?' open':'')+'" id="sol">'+(S.solOpen?'Skrij točke za 10':'Pokaži točke za 10')+'</button>'+
